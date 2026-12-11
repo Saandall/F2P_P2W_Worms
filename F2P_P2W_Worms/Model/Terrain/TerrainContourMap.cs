@@ -1,4 +1,4 @@
-namespace F2P_P2W_Worms.Terrain;
+namespace F2P_P2W_Worms.Model.Terrain;
 
 // Замкнутый контур без повторения первой вершины в конце списка
 public sealed class TerrainContour

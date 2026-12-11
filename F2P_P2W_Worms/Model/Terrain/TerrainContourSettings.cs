@@ -1,4 +1,4 @@
-namespace F2P_P2W_Worms.Terrain;
+namespace F2P_P2W_Worms.Model.Terrain;
 
 // Параметры увеличения, смещения углов и сглаживания контуров
 public sealed class TerrainContourSettings

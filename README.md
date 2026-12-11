@@ -59,14 +59,30 @@ F2P_P2W_Worms/
   App.xaml
   App.xaml.cs
   AssemblyInfo.cs
-  MainWindow.xaml
-  MainWindow.xaml.cs
   F2P_P2W_Worms.csproj
   terrain.settings.json
-  Terrain/
-  Presentation/
-    ViewModels/
-    Views/
+  Model/
+    Terrain/
+      TerrainModel.cs
+      TerrainGenerator.cs
+      TerrainGrowth.cs
+      TerrainGrowthSettings.cs
+      TerrainFill.cs
+      TerrainContourMap.cs
+      TerrainContourBuilder.cs
+      TerrainContourSettings.cs
+      PavlidisContourTracer.cs
+      ChaikinSmoother.cs
+  ViewModel/
+    TerrainViewModel.cs
+  View/
+    MainWindow.xaml
+    MainWindow.xaml.cs
+    TerrainView.xaml
+    TerrainView.xaml.cs
+    Rendering/
+      TerrainPixelBuffer.cs
+      TerrainDebugSurface.cs
   Entities/
     Models/
     Physics/
@@ -81,14 +97,15 @@ Terrain.Checks/
 | --- | --- |
 | `F2P_P2W_Worms.sln` | Решение Visual Studio, содержит WPF-проект |
 | `F2P_P2W_Worms.csproj` | Целевая платформа, R3 и копирование JSON к exe |
-| `App.xaml` | Точка запуска WPF, открывает `MainWindow` через `StartupUri` |
+| `App.xaml` | Точка запуска WPF, открывает `View/MainWindow.xaml` через `StartupUri` |
 | `App.xaml.cs` | Класс приложения, без дополнительной логики |
 | `AssemblyInfo.cs` | Настройки поиска WPF-ресурсов сборки |
-| `MainWindow.xaml` | Развёрнутое окно с одним `TerrainView` |
-| `MainWindow.xaml.cs` | Создание ViewModel, начальная генерация, обработка ошибок и закрытие |
+| `View/MainWindow.xaml` | Развёрнутое окно с одним `TerrainView` |
+| `View/MainWindow.xaml.cs` | Создание ViewModel, начальная генерация, обработка ошибок и закрытие |
 | `terrain.settings.json` | Входные параметры генерации |
-| `Terrain/` | Работающая генерация и данные без зависимости от WPF |
-| `Presentation/` | Работающее связывание через R3 и отрисовка средствами WPF |
+| `Model/Terrain/` | Работающая генерация и данные без зависимости от WPF и R3 |
+| `ViewModel/` | Загрузка данных в фоне и публикация кадра через R3 |
+| `View/` | WPF-представления и подготовка изображения в `Rendering/` |
 | `Entities/` | Папки под сущности, физику и оружие, содержат пустые `delete.cs` |
 | `Game/` | Папка под игровую координацию, содержит пустой `delete.cs` |
 | `Contracts/` | Папка под общие интерфейсы и DTO, содержит пустой `delete.cs` |
@@ -97,13 +114,14 @@ Terrain.Checks/
 
 Пустые `delete.cs` остаются в незаполненных папках `Entities`, `Game`, `Contracts` и `Services`.
 Они не содержат типов и не участвуют в логике приложения.
-Фактическая структура сохраняет `Terrain`, `Entities` и `Game` непосредственно в WPF-проекте.
+Рабочие файлы разделены между `Model`, `ViewModel` и `View`. Пустые заготовки `Entities`, `Game`, `Contracts` и `Services` сохраняют существующее расположение.
+Будущие интерфейсы и ответственность разработчиков описывает отдельное соглашение `F2P_P2W_Worms_MVVM_API_Contract_v0.3.md`; указанные в нём игровые классы пока не реализованы.
 
-Подробности находятся в разделах [Terrain](#terrain), [Presentation](#presentation) и [Проверки](#проверки).
+Подробности находятся в разделах [Terrain](#terrain), [ViewModel и View](#viewmodel-и-view) и [Проверки](#проверки).
 
 ## Terrain
 
-Папка `F2P_P2W_Worms/Terrain` содержит данные и алгоритмы без зависимости от WPF.
+Папка `F2P_P2W_Worms/Model/Terrain` содержит данные и алгоритмы без зависимости от WPF.
 
 ### Назначение файлов
 
@@ -142,7 +160,7 @@ Terrain.Checks/
 `Duration` содержит время заливки вместе с выделением её рабочих массивов.
 
 Начало обеих систем координат находится в левом верхнем углу,
-X направлен вправо, Y вниз. Экранное масштабирование выполняется только в Presentation.
+X направлен вправо, Y вниз. Экранное масштабирование выполняется только во View.
 
 ### Последовательность вычислений
 
@@ -285,7 +303,7 @@ R = r * A + (1 - r) * B
 Отдельных масок для каждого контура, вычитания полостей и зависимости от `IsHole` нет.
 Чётность всех границ сохраняет полости и островки внутри них.
 
-## Presentation
+## ViewModel и View
 
 Слой получает готовую большую маску Terrain и подготавливает её отображение.
 Данные вычисляются обычными массивами в фоне, WPF-объекты создаются в UI-потоке.
@@ -294,11 +312,18 @@ R = r * A + (1 - r) * B
 
 | Файл | Назначение |
 | --- | --- |
-| `ViewModels/TerrainViewModel.cs` | Читает JSON, запускает генерацию, заливку и буфер в фоне, публикует `Frame.Value` через R3 |
-| `TerrainPixelBuffer.cs` | Содержит `TerrainFrame` и подготовку BGRA по независимым строкам через `Parallel.For` |
-| `Views/TerrainView.xaml` | Содержит `TerrainDebugSurface` с привязкой `Frame.Value` |
-| `Views/TerrainView.xaml.cs` | Инициализирует XAML-представление |
-| `Views/TerrainDebugSurface.cs` | Создаёт WPF-изображение в UI-потоке и рисует его с отладочными линиями |
+| `ViewModel/TerrainViewModel.cs` | Читает JSON, запускает генерацию, заливку и буфер в фоне, публикует `Frame.Value` через R3 |
+| `View/Rendering/TerrainPixelBuffer.cs` | Содержит `TerrainFrame` и подготовку BGRA по независимым строкам через `Parallel.For` |
+| `View/TerrainView.xaml` | Содержит `TerrainDebugSurface` с привязкой `Frame.Value` |
+| `View/TerrainView.xaml.cs` | Инициализирует XAML-представление |
+| `View/Rendering/TerrainDebugSurface.cs` | Создаёт WPF-изображение в UI-потоке и рисует его с отладочными линиями |
+
+Пространства имён соответствуют слоям: `F2P_P2W_Worms.Model.Terrain`,
+`F2P_P2W_Worms.ViewModel`, `F2P_P2W_Worms.View` и `F2P_P2W_Worms.View.Rendering`.
+В `App.xaml` задан `StartupUri="View/MainWindow.xaml"`.
+`View/MainWindow.xaml.cs` создаёт `TerrainViewModel` и назначает `DataContext`.
+`TerrainView` привязывает `Frame.Value` к `TerrainDebugSurface.Frame` из `View.Rendering`.
+`TerrainFrame` объявлен в `View/Rendering/TerrainPixelBuffer.cs`.
 
 ### Данные и потоки
 
@@ -384,7 +409,7 @@ App.xaml
 равны `ActualWidth / Terrain.Width` и `ActualHeight / Terrain.Height`. Клетки могут стать
 прямоугольными при несовпадении пропорций окна и карты. Для контура используется
 `NearestNeighbor`, сохраняющий пиксельные края.
-Подробнее порядок слоёв и работа потоков описаны в разделе [Presentation](#presentation).
+Подробнее порядок слоёв и работа потоков описаны в разделе [ViewModel и View](#viewmodel-и-view).
 
 ## Визуальные обозначения
 

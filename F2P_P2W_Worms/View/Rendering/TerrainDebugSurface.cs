@@ -2,9 +2,9 @@ using System.Diagnostics;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using F2P_P2W_Worms.Terrain;
+using F2P_P2W_Worms.Model.Terrain;
 
-namespace F2P_P2W_Worms.Presentation.Views;
+namespace F2P_P2W_Worms.View.Rendering;
 
 // Показывает большую маску земли с отладочными слоями каркаса и сетки
 public sealed class TerrainDebugSurface : FrameworkElement

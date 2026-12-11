@@ -1,7 +1,7 @@
 using System.Windows;
-using F2P_P2W_Worms.Presentation.ViewModels;
+using F2P_P2W_Worms.ViewModel;
 
-namespace F2P_P2W_Worms;
+namespace F2P_P2W_Worms.View;
 
 public partial class MainWindow : Window
 {

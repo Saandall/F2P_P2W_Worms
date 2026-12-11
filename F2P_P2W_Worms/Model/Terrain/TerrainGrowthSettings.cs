@@ -1,4 +1,4 @@
-namespace F2P_P2W_Worms.Terrain;
+namespace F2P_P2W_Worms.Model.Terrain;
 
 // Параметры роста на малой сетке, вероятности и размеры задаются долями от 0 до 1
 public sealed class TerrainGrowthSettings

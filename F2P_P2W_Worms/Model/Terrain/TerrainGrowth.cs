@@ -1,4 +1,4 @@
-namespace F2P_P2W_Worms.Terrain;
+namespace F2P_P2W_Worms.Model.Terrain;
 
 // Добавляет нижние массы и наращивает землю по соседним заполненным клеткам
 public static class TerrainGrowth

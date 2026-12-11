@@ -1,4 +1,4 @@
-namespace F2P_P2W_Worms.Terrain;
+namespace F2P_P2W_Worms.Model.Terrain;
 
 // Обходит границы Павлидисом и переводит граничные пиксели в углы клеток
 public static class PavlidisContourTracer

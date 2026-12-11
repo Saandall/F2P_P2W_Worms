@@ -1,4 +1,4 @@
-namespace F2P_P2W_Worms.Terrain;
+namespace F2P_P2W_Worms.Model.Terrain;
 
 // Дробные координаты вершины при последовательном сглаживании
 public readonly record struct ContourPoint(double X, double Y);

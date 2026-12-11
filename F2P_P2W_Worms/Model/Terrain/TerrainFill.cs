@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace F2P_P2W_Worms.Terrain;
+namespace F2P_P2W_Worms.Model.Terrain;
 
 // Большая маска земли и результаты последовательной заливки
 public sealed class TerrainFillResult

@@ -1,10 +1,11 @@
 using System.IO;
 using System.Diagnostics;
 using System.Text.Json;
-using F2P_P2W_Worms.Terrain;
+using F2P_P2W_Worms.Model.Terrain;
+using F2P_P2W_Worms.View.Rendering;
 using R3;
 
-namespace F2P_P2W_Worms.Presentation.ViewModels;
+namespace F2P_P2W_Worms.ViewModel;
 
 // Загружает настройки и передаёт готовую карту представлению через R3
 public sealed class TerrainViewModel : IDisposable

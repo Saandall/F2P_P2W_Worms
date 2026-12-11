@@ -1,4 +1,4 @@
-namespace F2P_P2W_Worms.Terrain;
+namespace F2P_P2W_Worms.Model.Terrain;
 
 // Целочисленные координаты клетки
 public readonly record struct GridPoint(int X, int Y);

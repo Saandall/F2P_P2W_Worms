@@ -1,4 +1,4 @@
-namespace F2P_P2W_Worms.Terrain;
+namespace F2P_P2W_Worms.Model.Terrain;
 
 // Генерирует каркас и наращивает землю на малой сетке
 public sealed class TerrainGenerator

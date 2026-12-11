@@ -1,4 +1,4 @@
-namespace F2P_P2W_Worms.Terrain;
+namespace F2P_P2W_Worms.Model.Terrain;
 
 // Создаёт общие углы, сглаживает контуры и растеризует их в большую маску
 public static class TerrainContourBuilder

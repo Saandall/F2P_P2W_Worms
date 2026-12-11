@@ -1,6 +1,6 @@
-using F2P_P2W_Worms.Terrain;
+using F2P_P2W_Worms.Model.Terrain;
 
-namespace F2P_P2W_Worms.Presentation;
+namespace F2P_P2W_Worms.View.Rendering;
 
 // Готовые данные кадра без объектов WPF
 public sealed record TerrainFrame(TerrainModel Terrain, byte[] Pixels, bool ShowDebugLayers, TimeSpan BufferDuration);

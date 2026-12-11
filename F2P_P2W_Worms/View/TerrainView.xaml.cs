@@ -1,6 +1,6 @@
 using System.Windows.Controls;
 
-namespace F2P_P2W_Worms.Presentation.Views;
+namespace F2P_P2W_Worms.View;
 
 public partial class TerrainView : UserControl
 {
