@@ -10,7 +10,7 @@ namespace F2P_P2W_Worms.ViewModel;
 // Загружает настройки и передаёт готовую карту представлению через R3
 public sealed class TerrainViewModel : IDisposable
 {
-    private readonly CancellationTokenSource lifetime = new();
+    private readonly CancellationTokenSource lifetime = new(); // Нужно при аварийном отключении
     private bool disposed;
 
     public BindableReactiveProperty<TerrainFrame?> Frame { get; } = new(null);
