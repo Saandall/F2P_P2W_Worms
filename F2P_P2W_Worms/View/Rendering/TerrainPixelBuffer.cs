@@ -1,9 +1,10 @@
+using F2P_P2W_Worms.Model.Contracts;
 using F2P_P2W_Worms.Model.Terrain;
 
 namespace F2P_P2W_Worms.View.Rendering;
 
 // Готовые данные кадра без объектов WPF
-public sealed record TerrainFrame(TerrainModel Terrain, TerrainMap Map, byte[] Pixels, bool ShowDebugLayers, TimeSpan BufferDuration);
+public sealed record TerrainFrame(TerrainModel Terrain, ITerrainAppearanceReadOnly Map, byte[] Pixels, bool ShowDebugLayers, TimeSpan BufferDuration);
 
 // Готовит цветовой буфер большой маски обычными массивами
 public static class TerrainPixelBuffer
@@ -24,7 +25,7 @@ public static class TerrainPixelBuffer
     }
 
     // Читает стабильную игровую маску и записывает строки BGRA независимо
-    public static byte[] Create(TerrainModel terrain, TerrainMap map, bool showDebugLayers = true, bool parallel = true)
+    public static byte[] Create(TerrainModel terrain, ITerrainAppearanceReadOnly map, bool showDebugLayers = true, bool parallel = true)
     {
         ArgumentNullException.ThrowIfNull(terrain);
         ArgumentNullException.ThrowIfNull(map);

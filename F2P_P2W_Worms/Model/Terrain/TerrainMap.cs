@@ -3,7 +3,7 @@ using F2P_P2W_Worms.Model.Contracts;
 namespace F2P_P2W_Worms.Model.Terrain;
 
 // Хранит изменяемую физическую землю и сохранившуюся первоначальную траву
-public sealed class TerrainMap : ITerrainReadOnly
+public sealed class TerrainMap : ITerrainAppearanceReadOnly
 {
     private const int NormalRadius = 5;
     private readonly bool[,] solid;

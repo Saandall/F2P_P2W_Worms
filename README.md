@@ -29,6 +29,8 @@
 итоговая маска земли после обрезки `1200 x 570`.
 Большая маска содержит землю, воздух и сохранившиеся пиксели границ.
 Персонажи, оружие, физика движения, правила ходов и победа не реализованы.
+Публичный API модели включает `GameSession`, снимки, результаты команд и типизированные события.
+Работающая генерация и разрушение доступны через сессию. Команды остальных механик возвращают отказ.
 
 ## Запуск
 
@@ -75,8 +77,15 @@ F2P_P2W_Worms/
   terrain.settings.json
   Model/
     Contracts/
+      ActionResult.cs
+      GameSnapshot.cs
+      GameEvent.cs
       ITerrainReadOnly.cs
+      ITerrainAppearanceReadOnly.cs
       TerrainRect.cs
+    Game/
+      GameSession.cs
+      GameState.cs
     Terrain/
       TerrainModel.cs
       TerrainMap.cs
@@ -128,7 +137,8 @@ Terrain.Checks/
 | `View/MainWindow.xaml.cs` | Создание ViewModel, начальная генерация, обработка ошибок и закрытие |
 | `terrain.settings.json` | Входные параметры генерации |
 | `Model/Terrain/` | Работающая генерация и данные без зависимости от WPF и R3 |
-| `Model/Contracts/` | Чтение физической маски и прямоугольная область её изменений |
+| `Model/Contracts/` | Результаты команд, снимки, события, чтение физической маски и травы |
+| `Model/Game/` | Единый вход в модель через `GameSession` и внутреннее состояние `GameState` |
 | `ViewModel/` | Загрузка данных в фоне и публикация кадра через R3 |
 | `View/` | WPF-представления и подготовка изображения в `Rendering/` |
 | `Entities/` | Папки под сущности, физику и оружие, содержат пустые `delete.cs` |
@@ -140,9 +150,195 @@ Terrain.Checks/
 Пустые `delete.cs` остаются в незаполненных папках `Entities`, `Game`, `Contracts` и `Services`.
 Они не содержат типов и не участвуют в логике приложения.
 Рабочие файлы разделены между `Model`, `ViewModel` и `View`. Пустые заготовки `Entities`, `Game`, `Contracts` и `Services` сохраняют существующее расположение.
-Будущие интерфейсы и ответственность разработчиков описывает отдельное соглашение `F2P_P2W_Worms_MVVM_API_Contract_v0.3.md`; указанные в нём игровые классы пока не реализованы.
+Публичные интерфейсы и ответственность разработчиков соответствуют соглашению `F2P_P2W_Worms_MVVM_API_Contract_v0.3.md`.
+Сущности, физика, оружие и правила матча ещё не реализованы.
 
-Подробности находятся в разделах [Terrain](#terrain), [ViewModel и View](#viewmodel-и-view) и [Проверки](#проверки).
+Подробности находятся в разделах [API игровой модели](#api-игровой-модели), [Terrain](#terrain), [ViewModel и View](#viewmodel-и-view) и [Проверки](#проверки).
+
+## API игровой модели
+
+`F2P_P2W_Worms.Model.Game.GameSession` владеет текущей `TerrainMap` и служит единой точкой входа ViewModel.
+В `Model/Game/GameState.cs` находится внутреннее состояние матча, которое не передаётся наружу.
+Контракты в `F2P_P2W_Worms.Model.Contracts` не зависят от WPF и R3.
+
+| Файл | Назначение |
+| --- | --- |
+| `Model/Game/GameSession.cs` | Создание карты, доступ для чтения, команды и публикация событий |
+| `Model/Game/GameState.cs` | Формирование снимка текущего состояния матча |
+| `Model/Contracts/ActionResult.cs` | `ActionResult` и причины отказа `ActionError` |
+| `Model/Contracts/GameSnapshot.cs` | Снимки матча, персонажа, снаряда и перечисления состояний |
+| `Model/Contracts/GameEvent.cs` | Базовый `GameEvent` и семь типов игровых событий |
+| `Model/Contracts/ITerrainReadOnly.cs` | Размеры и чтение физической земли |
+| `Model/Contracts/ITerrainAppearanceReadOnly.cs` | Дополнительное чтение травы и счётчика земли |
+| `Model/Contracts/TerrainRect.cs` | Прямоугольник изменений в мировых пикселях |
+
+### Создание и свойства сессии
+
+Единственный публичный способ создания - `GameSession.Create(TerrainSettings settings)`.
+Он синхронно вызывает существующий генератор с файловыми заготовками и журналом,
+затем создаёт отдельную физическую карту и первоначальную траву.
+Во ViewModel этот вызов выполняется через `await Task.Run(...)` после асинхронного чтения JSON.
+Настройки передаются типизированным объектом. Сессия не читает JSON и не изменяет конфигурацию.
+Ошибки настроек, заготовок, генерации или журнала передаются вызывающему коду для отображения.
+
+| Свойство | Тип | Данные |
+| --- | --- | --- |
+| `Terrain` | `ITerrainReadOnly` | Текущая физическая земля, размеры и `IsSolid(x, y)` |
+| `TerrainAppearance` | `ITerrainAppearanceReadOnly` | Та же карта с `IsGrass(x, y)` и `SolidPixelCount` |
+| `Generation` | `TerrainModel` | Неизменяемый первоначальный результат, малый каркас, контуры, заливка и её длительность |
+| `Seed` | `int` | Фактический Seed, включая подобранное значение для Random и Fixed |
+| `PresetName` | `string?` | Имя использованной файловой заготовки |
+| `ShowDebugLayers` | `bool` | Настройка отладочного отображения для этой сессии |
+
+`ITerrainReadOnly` содержит только `int Width`, `int Height` и `bool IsSolid(int x, int y)`.
+Дополнительный интерфейс чтения наследует его, не изменяя исходный контракт.
+Координаты целочисленные, начало сверху слева, X вправо, Y вниз. За границами чтение возвращает `false`.
+Массивы физики и методы изменения `TerrainMap` через свойства API не предоставляются.
+Разрушение не меняет `Generation`, `Seed` и `PresetName`.
+Повторный `Create` создаёт независимую карту, числовой Seed воспроизводит исходные физику и траву.
+
+### Методы и результаты команд
+
+| Метод | Параметры и результат | Текущее поведение |
+| --- | --- | --- |
+| `GameSnapshot GetSnapshot()` | Снимок состояния без пиксельной маски | Возвращает исходное состояние, не изменяет симуляцию |
+| `ActionResult TrySetMoveDirection(int direction)` | Направление: -1 влево, 0 остановка, 1 вправо | Другие значения дают `InvalidArgument`, допустимые - `MatchNotRunning` |
+| `ActionResult TryJump()` | Команда прыжка активного персонажа | `MatchNotRunning` |
+| `ActionResult TrySetAim(float angleRadians)` | Угол в радианах, направление `(cos(angle), sin(angle))` | NaN и бесконечности дают `InvalidArgument`, конечные значения - `MatchNotRunning` |
+| `ActionResult TrySelectWeapon(string weaponId)` | Строковый идентификатор оружия | Null, пустая строка и пробелы дают `InvalidArgument`, остальные значения - `MatchNotRunning` |
+| `ActionResult TryUseItem(int itemId)` | Неотрицательный идентификатор предмета | Отрицательное значение даёт `InvalidArgument`, остальные - `MatchNotRunning` |
+| `ActionResult TryAttackPressed()` | Нажатие общей кнопки атаки | `MatchNotRunning` |
+| `ActionResult TryAttackReleased()` | Отпускание общей кнопки атаки | `MatchNotRunning` |
+| `void Update(double deltaTimeSeconds)` | Интервал симуляции в секундах | Не изменяет состояние и не создаёт событий, включая некорректные значения времени |
+| `ActionResult TryDestroyCircleForDebug(int centerX, int centerY, int radius = 30)` | Центр и радиус в мировых пикселях | Удаляет землю существующим алгоритмом, отрицательный радиус даёт `InvalidArgument` |
+
+`ActionResult` - неизменяемая структура `ActionResult(bool Success, ActionError Error)`.
+`Ok()` возвращает `(true, None)`, `Reject(error)` возвращает `(false, error)`.
+`ActionError` содержит `None`, `InvalidArgument`, `MatchNotRunning`, `InvalidPhase`, `AlreadyAttacked`,
+`ChargingInProgress`, `NoAmmo`, `ItemUnavailable`, `CharacterUnavailable`.
+
+Полноценная реализация имеется у создания и чтения карты, снимка, метаданных и отладочного разрушения.
+Движение, прыжок, прицел, выбор оружия, предметы, атака и продвижение симуляции представлены согласованными интерфейсами.
+Эти команды не создают сущностей, не меняют состояние, не публикуют события и не выбрасывают исключений.
+Они всегда возвращают отказ, если предусмотрен `ActionResult`.
+Для баллистики назначение нажатия - начало заряда, отпускания - выполнение выстрела;
+для прямого оружия назначение нажатия - мгновенный выстрел. Эти механики ещё не реализованы.
+
+Отладочная команда принимает радиус 0 как один пиксель и допускает центр вне карты.
+При неотрицательном радиусе `Success = true` означает, что запрос обработан.
+Фактическое изменение определяется событием `TerrainChanged`; для воздуха и повторного попадания события нет.
+
+### Снимки и перечисления
+
+`GameSnapshot` - неизменяемая запись со следующими полями в порядке конструктора:
+
+| Поле | Тип | Исходное значение |
+| --- | --- | --- |
+| `Phase` | `MatchPhase` | `NotStarted` |
+| `ActivePlayerId` | `int` | -1 означает отсутствие активного игрока |
+| `TurnSecondsRemaining` | `float` | 0 секунд |
+| `SelectedWeaponId` | `string` | Пустая строка означает отсутствие выбранного оружия |
+| `SelectedWeaponFireMode` | `WeaponFireMode` | `StraightRaycast`, не означает наличие оружия |
+| `IsShotCharging` | `bool` | `false` |
+| `ShotCharge01` | `float` | 0, нормализованная сила от 0 до 1 |
+| `HasAttackedThisTurn` | `bool` | `false` |
+| `Characters` | `IReadOnlyList<CharacterSnapshot>` | Защищённая пустая коллекция |
+| `Projectiles` | `IReadOnlyList<ProjectileSnapshot>` | Защищённая пустая коллекция |
+| `Outcome` | `MatchOutcome` | `InProgress` |
+| `WinnerPlayerId` | `int?` | `null` |
+
+Коллекции возвращаемого снимка не являются изменяемыми массивами и не позволяют добавлять элементы.
+Снимок не содержит ссылок на внутренние сущности. Снимки, полученные до разрушения или новой сессии, сохраняют свои значения.
+
+`CharacterSnapshot` содержит в порядке конструктора `int Id`, `int PlayerId`,
+`Vector2 Position`, `Vector2 Size`, `int Health`, `bool IsAlive`, `float AimAngleRadians`.
+`ProjectileSnapshot` содержит `int Id`, `Vector2 Position`, `Vector2 Velocity`.
+Здесь `Vector2` - `System.Numerics.Vector2`, положение и размер заданы в мировых пикселях,
+скорость в пикселях в секунду, угол в радианах. Экземпляры персонажей и снарядов сессия ещё не создаёт.
+
+| Перечисление | Значения |
+| --- | --- |
+| `MatchPhase` | `NotStarted`, `TurnActive`, `ProjectileFlying`, `ResolvingEffects`, `Finished` |
+| `WeaponFireMode` | `StraightRaycast`, `ChargedBallistic` |
+| `MatchOutcome` | `InProgress`, `Victory`, `Draw` |
+
+`WinnerPlayerId = null` для незавершённого матча и ничьей, различие определяется `Outcome`.
+
+### События и потоки
+
+`event Action<GameEvent>? EventOccurred` сообщает о свершившихся фактах.
+Все события - записи в `Model.Contracts`, наследующие абстрактный `GameEvent`:
+
+| Тип | Поля в порядке конструктора | Публикация сейчас |
+| --- | --- | --- |
+| `TerrainChanged` | `TerrainRect Area` | После фактического удаления земли |
+| `HealthChanged` | `int CharacterId`, `int OldHp`, `int NewHp` | Отсутствует |
+| `ExplosionOccurred` | `Vector2 Center`, `float Radius` | Отсутствует |
+| `RayShotOccurred` | `Vector2 Origin`, `Vector2 End`, `string WeaponId` | Отсутствует |
+| `ShotFired` | `int CharacterId`, `string WeaponId`, `float Power01`, `float? InitialSpeed` | Отсутствует |
+| `TurnChanged` | `int ActivePlayerId` | Отсутствует |
+| `MatchFinished` | `MatchOutcome Outcome`, `int? WinnerPlayerId` | Отсутствует |
+
+`TerrainRect(int X, int Y, int Width, int Height)` - неизменяемая структура.
+`TerrainChanged.Area` ограничивает фактически удалённые пиксели минимальным прямоугольником.
+Событие вызывается после обновления физики, травы и счётчика. Маска в событие не копируется.
+`ShotFired.InitialSpeed` предназначен для скорости баллистического снаряда, для прямого выстрела используется `null`.
+
+Сессия не создаёт фоновые задачи и не переносит события в UI-поток.
+Обработчик вызывается синхронно в потоке команды. Подписки снимает их владелец при замене сессии и закрытии.
+Вызывающий код последовательно выполняет изменение земли и чтение её пикселей:
+пока `Parallel.For` готовит изображение, команды изменения этой же карты не запускаются.
+В `TerrainViewModel` эту последовательность обеспечивает один `SemaphoreSlim` для генерации, разрушения и буфера.
+Обработчик `TerrainChanged` отмечает необходимость нового кадра, после возврата команды в фоне готовится BGRA,
+затем продолжение `await` публикует кадр через R3 в UI-потоке. Весь буфер пока пересоздаётся целиком.
+WPF-изображение остаётся `BitmapSource` и создаётся только представлением.
+
+### Использование из ViewModel
+
+```csharp
+using F2P_P2W_Worms.Model.Contracts;
+using F2P_P2W_Worms.Model.Game;
+
+GameSession session = await Task.Run(() => GameSession.Create(settings));
+session.EventOccurred += OnGameEvent;
+GameSnapshot snapshot = session.GetSnapshot();
+ITerrainReadOnly terrain = session.Terrain;
+int seed = session.Seed;
+ActionResult move = session.TrySetMoveDirection(-1);
+```
+
+Для разрушения тот же объект используется внутри последовательной операции ViewModel.
+Фрагмент ниже предполагает поля `session` и `operations` сессии и общего `SemaphoreSlim`:
+
+```csharp
+private bool terrainChanged;
+
+private void OnGameEvent(GameEvent gameEvent)
+{
+    if (gameEvent is TerrainChanged) terrainChanged = true;
+}
+
+private async Task<byte[]?> DestroyAsync(int x, int y)
+{
+    await operations.WaitAsync();
+    try
+    {
+        return await Task.Run(() =>
+        {
+            terrainChanged = false;
+            ActionResult result = session.TryDestroyCircleForDebug(x, y, 30);
+            return result.Success && terrainChanged
+                ? TerrainPixelBuffer.Create(session.Generation, session.TerrainAppearance, session.ShowDebugLayers)
+                : null;
+        });
+    }
+    finally { operations.Release(); }
+}
+```
+
+Команда и подготовка буфера выполняются внутри одного `Task.Run` под `SemaphoreSlim`.
+В UI-поток возвращается готовый массив. Перед заменой сессии и при `Dispose` вызывается
+`session.EventOccurred -= OnGameEvent`. Новый запуск создаёт новую сессию вместо очистки старой карты.
 
 ## Terrain
 
@@ -337,7 +533,8 @@ X направлен вправо, Y вниз. Экранное масштаби
 В `Parameters.Seed` находится входное значение, в `Seed` фактическое число карты.
 
 Этап `Generation` включает загрузку файлов, определение Seed и вычисление масок, без цветового буфера
-и создания изображения WPF. Ошибки чтения JSON относятся к `Configuration`, ошибки подготовки BGRA к `ImageBuffer`.
+и создания изображения WPF. Ошибки чтения JSON относятся к `Configuration`, создания физической карты к `TerrainMap`,
+ошибки подготовки BGRA к `ImageBuffer`.
 Если подготовка буфера завершается ошибкой после успешного расчёта масок, журнал содержит обе записи с разными этапами.
 Длительность заливки и подготовки буфера также доступна в существующей диагностике кадра.
 
@@ -469,9 +666,9 @@ FinalHeight = (Height - 1) * UpscaleFactor
 `IsSolid(x, y)` возвращает `false` за границами без дополнительных стен.
 `SolidPixelCount` учитывает только оставшуюся землю.
 
-`TerrainMap` реализует `Model.Contracts.ITerrainReadOnly` с размерами и `IsSolid`.
-`TerrainViewModel.Terrain` предоставляет физическую карту через этот интерфейс чтения.
-Внутренняя операция `DestroyCircle` не входит в контракт. Её отладочный вызов находится в `TerrainViewModel`.
+`TerrainMap` реализует `Model.Contracts.ITerrainAppearanceReadOnly`, наследующий `ITerrainReadOnly`.
+`TerrainViewModel.Terrain` предоставляет физическую карту через `ITerrainReadOnly`.
+Внутренняя операция `DestroyCircle` не входит в интерфейс чтения и вызывается только из `GameSession`.
 `TerrainRect` описывает X, Y, ширину и высоту области в мировых пикселях.
 
 `DestroyCircle(centerX, centerY, radius)` проверяет только ограничивающий прямоугольник окружности,
@@ -531,7 +728,7 @@ FinalHeight = (Height - 1) * UpscaleFactor
 
 | Файл | Назначение |
 | --- | --- |
-| `ViewModel/TerrainViewModel.cs` | Загружает карту, последовательно выполняет отладочные разрушения и подготовку буфера, публикует кадры через R3 |
+| `ViewModel/TerrainViewModel.cs` | Читает настройки, создаёт GameSession, принимает события и последовательно готовит кадры через R3 |
 | `View/Rendering/TerrainPixelBuffer.cs` | Содержит `TerrainFrame` и подготовку BGRA по независимым строкам через `Parallel.For` |
 | `View/TerrainView.xaml` | Содержит поверхность с привязкой `Frame.Value` и надпись `Seed: ...` в левом нижнем углу |
 | `View/TerrainView.xaml.cs` | Переводит левый щелчок в мировую точку и вызывает отладочное разрушение |
@@ -548,12 +745,13 @@ FinalHeight = (Height - 1) * UpscaleFactor
 
 `MainWindow.Loaded` вызывает `TerrainViewModel.GenerateAsync` один раз.
 `TerrainSettings` из Model описывает JSON из каталога exe.
-Внутри `Task.Run` выполняются загрузка заготовок, выбор Seed, `TerrainGenerator.Generate`, заливка, обрезка
-и создание `TerrainMap` с параметрами `settings.Grass`. Затем готовится буфер через `TerrainPixelBuffer.Create`.
+Внутри `Task.Run` вызывается `GameSession.Create(settings)`, который выполняет загрузку заготовок,
+выбор Seed, `TerrainGenerator.Generate`, заливку, обрезку и создание `TerrainMap` с параметрами `settings.Grass`.
+Затем готовится буфер через `TerrainPixelBuffer.Create` с `session.Generation` и `session.TerrainAppearance`.
 Каждая итерация `Parallel.For` записывает только свою строку массива BGRA.
 Маски читаются без изменений. В рабочих потоках нет объектов WPF.
 
-`TerrainFrame` содержит первоначальный `TerrainModel`, текущую `TerrainMap`, готовый массив пикселей, флаг отладки
+`TerrainFrame` содержит первоначальный `TerrainModel`, текущую карту через `ITerrainAppearanceReadOnly`, готовый массив пикселей, флаг отладки
 и длительность подготовки буфера. После `await` выполнение возвращается
 в UI-поток и устанавливает `Frame.Value`. R3 уведомляет WPF-привязку.
 `OnFrameChanged` проверяет доступ через Dispatcher и создаёт `BitmapSource`
@@ -563,16 +761,17 @@ FinalHeight = (Height - 1) * UpscaleFactor
 Блокировка удерживается до публикации кадра в UI-потоке:
 изменение маски завершается, затем выполняется `Parallel.For`, после `await` устанавливается `Frame.Value`.
 Несколько быстрых щелчков ожидают своей очереди. Параллельное чтение буфера не пересекается с изменением земли.
-Если `DestroyCircle` вернул `null`, новый буфер не создаётся и кадр не публикуется.
-`TerrainMap` сама по себе не синхронизирует произвольные внешние обращения.
+Если сессия не опубликовала `TerrainChanged`, новый буфер не создаётся и кадр не публикуется.
+`GameSession` и `TerrainMap` не синхронизируют произвольные внешние обращения.
 
 `Dispose` отменяет ожидающие операции и запрещает публикацию результата после закрытия.
+Подписка на `GameSession.EventOccurred` снимается при закрытии и перед заменой сессии.
 Алгоритмы Terrain не опрашивают токен во время внутренних циклов.
 
 ### Цветовой буфер и отладочные слои
 
 `TerrainPixelBuffer.Create` имеет последовательный и параллельный варианты с одинаковой логикой строки.
-Рабочий вариант принимает первоначальную модель и текущую `TerrainMap`.
+Рабочий вариант принимает первоначальную модель и `ITerrainAppearanceReadOnly` текущей карты.
 Воздух и удалённые пиксели прозрачны, земля коричневая `#79583D`, трава зелёная `#82AD50`.
 Фон поверхности серый `#595959`.
 При включённой отладке каркас голубой, опорные клетки темнее.
@@ -616,7 +815,8 @@ App.xaml
   -> MainWindow
   -> TerrainViewModel.GenerateAsync
   -> чтение terrain.settings.json
-  -> Task.Run: TerrainGenerator.Generate
+  -> Task.Run: GameSession.Create(settings)
+     -> TerrainGenerator.Generate
        -> TerrainPreset.LoadAll: проверка файлов и сортировка Ordinal
        -> определение Seed -> первый Next выбирает файл
        -> копия исходной маски
@@ -632,7 +832,7 @@ App.xaml
        -> TerrainFillResult.CropBottom
        -> TerrainModel
        -> TerrainGenerationLog: запись результата
-  -> TerrainMap: копия итоговой земли и первоначальная трава
+     -> TerrainMap: копия итоговой земли и первоначальная трава
   -> TerrainPixelBuffer: Parallel.For по строкам
   -> TerrainFrame
   -> TerrainViewModel.Frame.Value
@@ -645,6 +845,7 @@ App.xaml
 `TerrainContourMap` хранит общие углы, упорядоченные контуры и общий барьер.
 `TerrainFillResult` хранит заполненную маску, в `TerrainModel` передаётся её обрезанный результат.
 `TerrainMap` хранит текущее изменяемое состояние независимо от этих исходных данных.
+`GameSession` владеет этой картой и передаёт интерфейсы чтения и метаданные.
 Генерация выполняется в фоне. После `await` ViewModel передаёт готовую модель
 в интерфейс через `BindableReactiveProperty` из R3.
 Классы Terrain не зависят от WPF, ViewModel связывает вычисления с представлением,
@@ -655,7 +856,9 @@ App.xaml
   -> TerrainDebugSurface.TryGetWorldPixel
   -> TerrainViewModel.DestroyCircleForDebugAsync
   -> ожидание SemaphoreSlim
-  -> Task.Run: TerrainMap.DestroyCircle
+  -> Task.Run: GameSession.TryDestroyCircleForDebug
+     -> TerrainMap.DestroyCircle
+     -> EventOccurred: TerrainChanged с областью изменения
   -> TerrainPixelBuffer: Parallel.For после завершения изменения
   -> новый TerrainFrame с новым массивом Pixels
   -> Frame.Value в UI-потоке
@@ -712,7 +915,7 @@ App.xaml
 dotnet run --project Terrain.Checks/Terrain.Checks.csproj
 ```
 
-Консольная программа содержит 74 группы проверок и возвращает ненулевой код при ошибке.
+Консольная программа содержит 83 группы проверок и возвращает ненулевой код при ошибке.
 Проверяются минимальность дерева, растеризация, рост, контуры,
 общие углы, границы массивов и воспроизводимость.
 
@@ -781,7 +984,11 @@ dotnet run --project Terrain.Checks/Terrain.Checks.csproj
 Направления поверхности и параметры травы проверяются в `GrassChecks.cs`.
 Общий запуск находится в `Program.cs`.
 Кандидаты Seed задаются функцией, поэтому проверки Fixed не зависят от случайного ожидания.
-При успехе выводится `74/74 groups passed.` и возвращается код 0.
+В `GameSessionChecks.cs` девять групп проверяют публичные сигнатуры, исходный снимок и защищённые коллекции,
+отказы команд и все значения времени без побочных эффектов, точность события и его порядок после изменения земли,
+отсутствие лишних событий, неизменность генерации и BGRA, воспроизведение Random/Fixed и независимость сессий.
+Эти сценарии вызывают публичный `GameSession.Create` и дополняют штатный локальный журнал приложения.
+При успехе выводится `83/83 groups passed.` и возвращается код 0.
 При ошибке выводится `FAIL` с описанием и возвращается код 1.
 
 Дополнительный локальный проект `Terrain.Checks/WpfChecks` проверяет настоящий ViewModel, R3, XAML и BitmapSource:
@@ -790,13 +997,14 @@ dotnet run --project Terrain.Checks/Terrain.Checks.csproj
 dotnet run --project Terrain.Checks/WpfChecks/WpfChecks.csproj
 ```
 
-Его шесть групп проверяют мировые координаты для пяти размеров поверхности и исключение полей после смещения,
+Его семь групп проверяют мировые координаты для пяти размеров поверхности и исключение полей после смещения,
 цвета земли и травы, отрисовку разрушенного пикселя в обоих режимах, обработку нескольких запросов с публикацией в UI-потоке,
 неизменность Seed, отсутствие нового кадра без изменений, отрицательный радиус и закрытие с ожидающими операциями.
 Также проверяются отключение травы и её толщина через выходную копию JSON без изменения физики.
 Для `hills.txt`, `plateau.txt` и `valley.txt` с разными Seed сохраняются WPF-снимки в `artifacts/`
 каталога сборки проверок. В выводе указываются последняя твёрдая строка и отступ размещения.
-Успешный результат: `WPF 6/6 groups passed.`
+Проверяется владение картой сессией, публикация модельных событий из рабочего потока и удаление подписок при перезапуске и закрытии.
+Успешный результат: `WPF 7/7 groups passed.`
 Проверка меняет только свою выходную копию JSON и дополняет штатный журнал генераций.
 
 ## Измерения
