@@ -44,7 +44,8 @@ public static class TerrainPixelBuffer
                 uint color = LandColor;
                 if (showDebugLayers)
                 {
-                    int cellX = x * terrain.Width / width, cellY = y * terrain.Height / height;
+                    // Координаты клетки определяются по полному размеру маски контуров
+                    int cellX = x * terrain.Width / contour.Width, cellY = y * terrain.Height / contour.Height;
                     if (skeleton[cellX, cellY]) color = SkeletonColor;
                     if (anchors[cellX, cellY]) color = AnchorColor;
                 }

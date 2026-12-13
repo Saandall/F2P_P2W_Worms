@@ -24,6 +24,24 @@ public sealed class TerrainFillResult
     // Проверяет пиксель большой маски, за её пределами возвращает пустоту
     public bool IsSolid(int x, int y) =>
         x >= 0 && x < Width && y >= 0 && y < Height && solid[x, y];
+
+    // Удаляет нижние строки и подсчитывает землю в сохранённой части маски
+    public TerrainFillResult CropBottom(int rows)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(rows);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(rows, Height);
+        if (rows == 0) return this;
+        int height = Height - rows;
+        var cropped = new bool[Width, height];
+        int solidPixels = 0;
+        for (int y = 0; y < height; y++)
+            for (int x = 0; x < Width; x++)
+            {
+                cropped[x, y] = solid[x, y];
+                if (solid[x, y]) solidPixels++;
+            }
+        return new TerrainFillResult(cropped, RegionCount, solidPixels, Duration);
+    }
 }
 
 // Классифицирует области лучом и заполняет их последовательным BFS

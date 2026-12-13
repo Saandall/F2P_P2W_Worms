@@ -44,12 +44,19 @@ public sealed class TerrainDebugSurface : FrameworkElement
         base.OnRender(dc);
         dc.DrawRectangle(BackgroundBrush, null, new Rect(RenderSize));
         if (Frame is not { } frame || terrainImage is null || ActualWidth <= 0 || ActualHeight <= 0) return;
-        dc.DrawImage(terrainImage, new Rect(RenderSize));
+        var terrain = frame.Terrain;
+        var contour = terrain.ContourMap!;
+        var filled = terrain.FilledMap!;
+        // Масштаб пикселя определяется полной маской, удалённая полоса остаётся фоном
+        double pixelWidth = ActualWidth / contour.Width;
+        double pixelHeight = ActualHeight / contour.Height;
+        var bounds = new Rect(0, 0, filled.Width * pixelWidth, filled.Height * pixelHeight);
+        dc.DrawImage(terrainImage, bounds);
         if (!frame.ShowDebugLayers) return;
 
-        var terrain = frame.Terrain;
-        double cellWidth = ActualWidth / terrain.Width;
-        double cellHeight = ActualHeight / terrain.Height;
+        dc.PushClip(new RectangleGeometry(bounds));
+        double cellWidth = pixelWidth * contour.Width / terrain.Width;
+        double cellHeight = pixelHeight * contour.Height / terrain.Height;
         for (int x = 0; x <= terrain.Width; x++)
             dc.DrawLine(GridPen, new Point(x * cellWidth, 0), new Point(x * cellWidth, ActualHeight));
         for (int y = 0; y <= terrain.Height; y++)
@@ -59,6 +66,7 @@ public sealed class TerrainDebugSurface : FrameworkElement
         Point Center(GridPoint point) => new((point.X + 0.5) * cellWidth, (point.Y + 0.5) * cellHeight);
         foreach (var edge in terrain.Edges)
             dc.DrawLine(EdgePen, Center(terrain.Anchors[edge.StartIndex]), Center(terrain.Anchors[edge.EndIndex]));
+        dc.Pop();
     }
 
     // Создаёт WPF-изображение в UI-потоке из подготовленного в фоне массива

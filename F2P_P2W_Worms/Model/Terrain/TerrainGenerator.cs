@@ -49,7 +49,8 @@ public sealed class TerrainGenerator
         foreach (var edge in edges) RasterizeLine(mask, points[edge.StartIndex], points[edge.EndIndex]);
         if (growth is not null) TerrainGrowth.Apply(mask, growth, random);
         var contourMap = contours is null ? null : TerrainContourBuilder.Build(mask, contours, random);
-        var filledMap = contourMap is null ? null : TerrainFill.Fill(contourMap);
+        // Заливка использует замкнутые контуры до удаления нижней полосы
+        var filledMap = contourMap is null ? null : TerrainFill.Fill(contourMap).CropBottom(contours!.UpscaleFactor);
         return new TerrainModel(seed, mask, points, edges, contourMap, filledMap);
     }
 
