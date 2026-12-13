@@ -13,6 +13,7 @@ public sealed class TerrainSettings
     public required int AnchorCount { get; init; }
     public required TerrainGrowthSettings Growth { get; init; }
     public required TerrainContourSettings Contours { get; init; }
+    public TerrainGrassSettings Grass { get; init; } = new();
     public bool ShowDebugLayers { get; init; } = true;
 
     // Проверяет размеры и параметры до чтения заготовок и запуска алгоритмов
@@ -25,7 +26,9 @@ public sealed class TerrainSettings
             throw new ArgumentOutOfRangeException(nameof(AnchorCount));
         if (Growth is null) throw new InvalidDataException("Не заданы параметры Growth.");
         if (Contours is null) throw new InvalidDataException("Не заданы параметры Contours.");
+        if (Grass is null) throw new InvalidDataException("Не заданы параметры Grass.");
         Growth.Validate(Width);
         Contours.Validate();
+        Grass.Validate();
     }
 }

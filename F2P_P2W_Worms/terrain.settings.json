@@ -15,6 +15,10 @@
     "BottomChunkWidth": 0.3,
     "BottomChunkHeight": 0.12
   },
+  "Grass": {
+    "Thickness": 3,
+    "MaxSlopeDegrees": 70
+  },
   "Contours": {
     "UpscaleFactor": 30,
     "CornerOffset": 0.6,
