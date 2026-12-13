@@ -15,7 +15,7 @@ public partial class MainWindow : Window
         Loaded += OnLoaded;
     }
 
-    // Генерирует карту после открытия окна и сообщает об ошибках конфигурации
+    // Генерирует карту после открытия окна и сообщает об ошибках подготовки данных
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
         Loaded -= OnLoaded;
@@ -25,8 +25,8 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(this, $"Не удалось загрузить карту из terrain.settings.json.\n{ex.Message}",
-                "Ошибка конфигурации", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(this, $"Не удалось создать карту.\n{ex.Message}",
+                "Ошибка генерации", MessageBoxButton.OK, MessageBoxImage.Error);
             Close();
         }
     }

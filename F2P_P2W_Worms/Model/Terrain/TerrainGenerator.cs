@@ -1,11 +1,89 @@
+using System.Diagnostics;
+using System.IO;
+using System.Security.Cryptography;
+
 namespace F2P_P2W_Worms.Model.Terrain;
 
-// Генерирует каркас и наращивает землю на малой сетке
+// Выбирает заготовку и генерирует малую сетку и итоговую маску земли
 public sealed class TerrainGenerator
 {
+    private const int MaxSeedAttempts = 1024;
+
+    // Загружает заготовки, определяет Seed и сохраняет результат в журнале
+    public TerrainModel Generate(TerrainSettings settings) =>
+        Generate(settings, TerrainPreset.DirectoryPath, CreateSeed, TerrainGenerationLog.FilePath);
+
+    // Подбирает Seed по первому выбору заготовки и продолжает тот же поток Random
+    internal TerrainModel Generate(TerrainSettings settings, string presetDirectory, Func<int> seedSource, string logPath)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        var timer = Stopwatch.StartNew();
+        int? seed = settings.Seed;
+        string? mode = seed.HasValue ? "Seed" : settings.PresetSelection;
+        string? presetName = mode == "Fixed" ? settings.PresetName : null;
+        TerrainModel result;
+        try
+        {
+            settings.Validate();
+            if (!seed.HasValue && mode is not ("Random" or "Fixed"))
+                throw new InvalidDataException("PresetSelection должен иметь значение Random или Fixed.");
+            var presets = TerrainPreset.LoadAll(presetDirectory, settings.Width, settings.Height);
+            int fixedIndex = -1;
+            if (mode == "Fixed")
+            {
+                presetName = settings.PresetName;
+                if (string.IsNullOrWhiteSpace(presetName))
+                    throw new InvalidDataException("Для режима Fixed требуется имя файла в PresetName.");
+                for (int i = 0; i < presets.Count; i++)
+                    if (string.Equals(presets[i].Name, presetName, StringComparison.Ordinal)) fixedIndex = i;
+                if (fixedIndex < 0)
+                    throw new FileNotFoundException($"Заготовка \"{presetName}\" не найдена в каталоге \"{presetDirectory}\".", presetName);
+            }
+
+            TerrainModel? generated = null;
+            int attempts = mode == "Fixed" ? MaxSeedAttempts : 1;
+            for (int attempt = 0; attempt < attempts; attempt++)
+            {
+                seed = settings.Seed ?? seedSource();
+                var random = new Random(seed.Value);
+                int presetIndex = random.Next(presets.Count);
+                if (fixedIndex >= 0 && presetIndex != fixedIndex) continue;
+                var preset = presets[presetIndex];
+                presetName = preset.Name;
+                generated = Generate(seed.Value, random, settings.Width, settings.Height,
+                    settings.AnchorCount, settings.Growth, settings.Contours, preset);
+                break;
+            }
+            result = generated ?? throw new InvalidOperationException(
+                $"Не удалось подобрать Seed для заготовки \"{presetName}\" за {MaxSeedAttempts} попыток.");
+        }
+        catch (Exception error)
+        {
+            timer.Stop();
+            TerrainGenerationLog.RecordFailure(logPath, settings, seed, mode, presetName, timer.Elapsed, "Generation", error);
+            throw;
+        }
+        timer.Stop();
+        TerrainGenerationLog.Write(logPath, settings, seed, mode, presetName, timer.Elapsed, "Generation", terrain: result);
+        return result;
+    }
+
+    // Получает независимый случайный кандидат Seed без изменения потока генерации
+    private static int CreateSeed()
+    {
+        Span<byte> bytes = stackalloc byte[sizeof(int)];
+        RandomNumberGenerator.Fill(bytes);
+        return BitConverter.ToInt32(bytes);
+    }
+
     // Создаёт карту по seed, без параметров роста возвращает только каркас
     public TerrainModel Generate(int seed, int width = 40, int height = 20, int anchorCount = 16,
-        TerrainGrowthSettings? growth = null, TerrainContourSettings? contours = null)
+        TerrainGrowthSettings? growth = null, TerrainContourSettings? contours = null) =>
+        Generate(seed, new Random(seed), width, height, anchorCount, growth, contours, null);
+
+    // Накладывает каркас и рост на рабочую копию начальной маски
+    private static TerrainModel Generate(int seed, Random random, int width, int height, int anchorCount,
+        TerrainGrowthSettings? growth, TerrainContourSettings? contours, TerrainPreset? preset)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(width, 3);
         ArgumentOutOfRangeException.ThrowIfLessThan(height, 3);
@@ -32,7 +110,6 @@ public sealed class TerrainGenerator
                 var point = new GridPoint(x, y);
                 if (!anchors.Contains(point)) available.Add(point);
             }
-        var random = new Random(seed);
         // Выбор без возвращения, без повторных попыток при почти полной сетке
         while (anchors.Count < anchorCount)
         {
@@ -44,14 +121,14 @@ public sealed class TerrainGenerator
 
         GridPoint[] points = anchors.ToArray();
         TerrainEdge[] edges = BuildMinimumSpanningTree(points);
-        var mask = new bool[width, height];
+        var mask = preset?.CopyMask() ?? new bool[width, height];
         foreach (var point in points) mask[point.X, point.Y] = true;
         foreach (var edge in edges) RasterizeLine(mask, points[edge.StartIndex], points[edge.EndIndex]);
         if (growth is not null) TerrainGrowth.Apply(mask, growth, random);
         var contourMap = contours is null ? null : TerrainContourBuilder.Build(mask, contours, random);
         // Заливка использует замкнутые контуры до удаления нижней полосы
         var filledMap = contourMap is null ? null : TerrainFill.Fill(contourMap).CropBottom(contours!.UpscaleFactor);
-        return new TerrainModel(seed, mask, points, edges, contourMap, filledMap);
+        return new TerrainModel(seed, mask, points, edges, contourMap, filledMap, preset?.Name);
     }
 
     // Строит минимальное остовное дерево Прима по расстояниям между опорами

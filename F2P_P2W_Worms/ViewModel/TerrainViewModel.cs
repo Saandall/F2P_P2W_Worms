@@ -21,20 +21,35 @@ public sealed class TerrainViewModel : IDisposable
         var token = lifetime.Token;
         try
         {
-            string path = Path.Combine(AppContext.BaseDirectory, "terrain.settings.json");
-            string json = await File.ReadAllTextAsync(path, token);
-            var settings = JsonSerializer.Deserialize<Settings>(json)
-                ?? throw new InvalidDataException("Конфигурация карты пуста.");
+            TerrainSettings settings;
+            var loadTimer = Stopwatch.StartNew();
+            try
+            {
+                string path = Path.Combine(AppContext.BaseDirectory, "terrain.settings.json");
+                string json = await File.ReadAllTextAsync(path, token);
+                settings = JsonSerializer.Deserialize<TerrainSettings>(json)
+                    ?? throw new InvalidDataException("Конфигурация карты пуста.");
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                await Task.Run(() => TerrainGenerationLog.WriteFailure(error, loadTimer.Elapsed, "Configuration"));
+                throw;
+            }
             var result = await Task.Run(() =>
             {
-                var terrain = new TerrainGenerator().Generate(
-                    settings.Seed, settings.Width, settings.Height, settings.AnchorCount,
-                    settings.Growth ?? throw new InvalidDataException("Не заданы параметры Growth."),
-                    settings.Contours ?? throw new InvalidDataException("Не заданы параметры Contours."));
+                var terrain = new TerrainGenerator().Generate(settings);
                 var timer = Stopwatch.StartNew();
-                byte[] pixels = TerrainPixelBuffer.Create(terrain, settings.ShowDebugLayers);
-                timer.Stop();
-                return new TerrainFrame(terrain, pixels, settings.ShowDebugLayers, timer.Elapsed);
+                try
+                {
+                    byte[] pixels = TerrainPixelBuffer.Create(terrain, settings.ShowDebugLayers);
+                    timer.Stop();
+                    return new TerrainFrame(terrain, pixels, settings.ShowDebugLayers, timer.Elapsed);
+                }
+                catch (Exception error)
+                {
+                    TerrainGenerationLog.WriteFailure(error, timer.Elapsed, "ImageBuffer", settings, terrain);
+                    throw;
+                }
             }, token);
             if (!disposed) Frame.Value = result;
         }
@@ -51,15 +66,4 @@ public sealed class TerrainViewModel : IDisposable
         lifetime.Dispose();
     }
 
-    // Описывает поля файла terrain.settings.json
-    private sealed class Settings
-    {
-        public required int Width { get; init; }
-        public required int Height { get; init; }
-        public required int Seed { get; init; }
-        public required int AnchorCount { get; init; }
-        public required TerrainGrowthSettings Growth { get; init; }
-        public required TerrainContourSettings Contours { get; init; }
-        public bool ShowDebugLayers { get; init; } = true;
-    }
 }

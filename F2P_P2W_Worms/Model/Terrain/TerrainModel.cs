@@ -12,6 +12,7 @@ public sealed class TerrainModel
     public int Width => solid.GetLength(0);
     public int Height => solid.GetLength(1);
     public int Seed { get; }
+    public string? PresetName { get; }
     public IReadOnlyList<GridPoint> Anchors { get; }
     public IReadOnlyList<TerrainEdge> Edges { get; }
     public int SolidCellCount { get; }
@@ -20,9 +21,10 @@ public sealed class TerrainModel
 
     // Сохраняет результат генерации и подсчитывает заполненные клетки
     internal TerrainModel(int seed, bool[,] mask, GridPoint[] anchors, TerrainEdge[] edges,
-        TerrainContourMap? contourMap = null, TerrainFillResult? filledMap = null)
+        TerrainContourMap? contourMap = null, TerrainFillResult? filledMap = null, string? presetName = null)
     {
         Seed = seed;
+        PresetName = presetName;
         ContourMap = contourMap;
         FilledMap = filledMap;
         solid = mask;
