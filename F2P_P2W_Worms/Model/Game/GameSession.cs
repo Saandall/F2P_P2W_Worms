@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Numerics;
 using F2P_P2W_Worms.Model.Contracts;
+using F2P_P2W_Worms.Model.Entities;
 using F2P_P2W_Worms.Model.Terrain;
 
 namespace F2P_P2W_Worms.Model.Game;
@@ -7,8 +9,11 @@ namespace F2P_P2W_Worms.Model.Game;
 // Владеет игровой землёй и принимает команды управления миром
 public sealed class GameSession
 {
-    private readonly GameState state = new();
+    private readonly GameState state;
     private readonly TerrainMap terrain;
+    private readonly GameSettings settings;
+    private double accumulatedTime;
+    private const double MaxUpdateDuration = 0.25;
 
     public ITerrainReadOnly Terrain => terrain;
     public ITerrainAppearanceReadOnly TerrainAppearance => terrain;
@@ -20,23 +25,30 @@ public sealed class GameSession
     public event Action<GameEvent>? EventOccurred;
 
     // Сохраняет результат генерации и создаёт независимую физическую маску
-    private GameSession(TerrainModel generation, TerrainSettings settings)
+    private GameSession(TerrainModel generation, TerrainSettings terrainSettings, GameSettings gameSettings, Random random)
     {
         Generation = generation;
-        ShowDebugLayers = settings.ShowDebugLayers;
-        terrain = new TerrainMap(generation.FilledMap!, generation.ContourMap!, settings.Grass);
+        settings = gameSettings;
+        ShowDebugLayers = terrainSettings.ShowDebugLayers;
+        terrain = new TerrainMap(generation.FilledMap!, generation.ContourMap!, terrainSettings.Grass);
+        state = new GameState(CharacterSpawner.Spawn(terrain, settings, random));
     }
 
     // Создаёт новую сессию из типизированных настроек с заготовками и журналом
-    public static GameSession Create(TerrainSettings settings)
+    public static GameSession Create(TerrainSettings settings) => Create(settings, new GameSettings());
+
+    // Создаёт карту и полный состав персонажей по типизированным настройкам
+    public static GameSession Create(TerrainSettings terrainSettings, GameSettings gameSettings)
     {
-        ArgumentNullException.ThrowIfNull(settings);
-        var generation = new TerrainGenerator().Generate(settings);
+        ArgumentNullException.ThrowIfNull(terrainSettings);
+        ArgumentNullException.ThrowIfNull(gameSettings);
+        gameSettings.Validate();
+        var generation = new TerrainGenerator().Generate(terrainSettings, out var random);
         var timer = Stopwatch.StartNew();
-        try { return new GameSession(generation, settings); }
+        try { return new GameSession(generation, terrainSettings, gameSettings, random); }
         catch (Exception error)
         {
-            TerrainGenerationLog.WriteFailure(error, timer.Elapsed, "TerrainMap", settings, generation);
+            TerrainGenerationLog.WriteFailure(error, timer.Elapsed, "Session", terrainSettings, generation);
             throw;
         }
     }
@@ -45,15 +57,42 @@ public sealed class GameSession
     public GameSnapshot GetSnapshot() => state.GetSnapshot();
 
     // Устанавливает направление движения активного персонажа
-    public ActionResult TrySetMoveDirection(int direction) =>
-        ActionResult.Reject(direction is < -1 or > 1 ? ActionError.InvalidArgument : ActionError.MatchNotRunning);
+    public ActionResult TrySetMoveDirection(int direction)
+    {
+        if (direction is < -1 or > 1) return ActionResult.Reject(ActionError.InvalidArgument);
+        var character = state.ActiveCharacter;
+        if (character is null) return ActionResult.Reject(ActionError.CharacterUnavailable);
+        if (character.Velocity.Y < 0 || !CharacterPhysics.HasSupport(terrain, character.Position, character.Size))
+            return ActionResult.Reject(ActionError.InvalidPhase);
+        state.MoveDirection = direction;
+        character.Velocity = new(direction * settings.Character.MoveSpeed, 0);
+        if (direction != 0) character.FacingRight = direction > 0;
+        return ActionResult.Ok();
+    }
 
     // Выполняет прыжок активного персонажа
-    public ActionResult TryJump() => ActionResult.Reject(ActionError.MatchNotRunning);
+    public ActionResult TryJump()
+    {
+        var character = state.ActiveCharacter;
+        if (character is null) return ActionResult.Reject(ActionError.CharacterUnavailable);
+        if (character.Velocity.Y < 0 || !CharacterPhysics.HasSupport(terrain, character.Position, character.Size))
+            return ActionResult.Reject(ActionError.InvalidPhase);
+        state.MoveDirection = 0;
+        character.JumpHorizontalVelocity = character.FacingRight ? settings.Character.JumpHorizontalSpeed : -settings.Character.JumpHorizontalSpeed;
+        character.Velocity = new(character.JumpHorizontalVelocity, -settings.Character.JumpVerticalSpeed);
+        character.IsGrounded = false;
+        character.LastStepColumn = null;
+        return ActionResult.Ok();
+    }
 
     // Устанавливает угол прицела активного персонажа в радианах
-    public ActionResult TrySetAim(float angleRadians) =>
-        ActionResult.Reject(float.IsFinite(angleRadians) ? ActionError.MatchNotRunning : ActionError.InvalidArgument);
+    public ActionResult TrySetAim(float angleRadians)
+    {
+        if (!float.IsFinite(angleRadians)) return ActionResult.Reject(ActionError.InvalidArgument);
+        if (state.ActiveCharacter is not { } character) return ActionResult.Reject(ActionError.CharacterUnavailable);
+        character.AimAngleRadians = angleRadians;
+        return ActionResult.Ok();
+    }
 
     // Выбирает оружие по его идентификатору
     public ActionResult TrySelectWeapon(string weaponId) =>
@@ -70,7 +109,70 @@ public sealed class GameSession
     public ActionResult TryAttackReleased() => ActionResult.Reject(ActionError.MatchNotRunning);
 
     // Обновляет игровое состояние за указанный интервал времени
-    public void Update(double deltaTimeSeconds) { }
+    public void Update(double deltaTimeSeconds)
+    {
+        if (!double.IsFinite(deltaTimeSeconds) || deltaTimeSeconds <= 0) return;
+        // Ограничение большой паузы сохраняет обычный дробный остаток времени
+        accumulatedTime += Math.Min(deltaTimeSeconds, MaxUpdateDuration);
+        double step = settings.Physics.FixedTimeStep;
+        while (accumulatedTime + step * 1e-9 >= step)
+        {
+            accumulatedTime = Math.Max(0, accumulatedTime - step);
+            foreach (var character in state.Characters)
+            {
+                if (!character.IsAlive) continue;
+                CharacterPhysics.Step(character, terrain, settings, state.MoveDirection, character.Id == state.ActiveCharacterId, step);
+                // Нижняя граница завершает жизнь персонажа и сохраняет запись в составе
+                if (character.Position.Y + character.Size.Y < terrain.Height) continue;
+                int oldHp = character.Health;
+                character.Health = 0;
+                character.Velocity = Vector2.Zero;
+                character.JumpHorizontalVelocity = 0;
+                character.IsGrounded = false;
+                EventOccurred?.Invoke(new HealthChanged(character.Id, oldHp, 0));
+                if (character.Id == state.ActiveCharacterId) AdvanceTurn();
+            }
+        }
+    }
+
+    // Завершает текущий отладочный ход и передаёт управление по очереди команд
+    public void DebugEndTurn() => AdvanceTurn();
+
+    // Выбирает следующую живую команду и продолжает её собственную очередь персонажей
+    private void AdvanceTurn()
+    {
+        var previous = state.Characters.Find(character => character.Id == state.ActiveCharacterId);
+        int firstPlayer = previous is null ? 0 : 1 - previous.PlayerId;
+        Character? next = null;
+        int selectedIndex = 0, selectedCount = 0;
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            int player = (firstPlayer + attempt) % 2;
+            var team = state.Characters.Where(character => character.PlayerId == player).ToArray();
+            if (team.Length == 0) continue;
+            int start = state.NextCharacterIndexes[player] % team.Length;
+            for (int offset = 0; offset < team.Length; offset++)
+            {
+                int index = (start + offset) % team.Length;
+                if (!team[index].IsAlive) continue;
+                next = team[index];
+                selectedIndex = index;
+                selectedCount = team.Length;
+                break;
+            }
+            if (next is not null) break;
+        }
+        if (next?.Id == state.ActiveCharacterId) return;
+
+        // Остановка ходьбы не изменяет скорости уже начавшегося прыжка или падения
+        if (previous is { IsAlive: true } && previous.Velocity.Y >= 0 &&
+            CharacterPhysics.HasSupport(terrain, previous.Position, previous.Size))
+            previous.Velocity = new(0, previous.Velocity.Y);
+        state.MoveDirection = 0;
+        state.ActiveCharacterId = next?.Id;
+        if (next is not null) state.NextCharacterIndexes[next.PlayerId] = (selectedIndex + 1) % selectedCount;
+        EventOccurred?.Invoke(new TurnChanged(next?.PlayerId ?? -1));
+    }
 
     // Удаляет круг земли и сообщает область фактических изменений
     public ActionResult TryDestroyCircleForDebug(int centerX, int centerY, int radius = 30)

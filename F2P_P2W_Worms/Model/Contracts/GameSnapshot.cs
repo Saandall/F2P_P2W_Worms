@@ -35,7 +35,10 @@ public sealed record CharacterSnapshot(
     Vector2 Size,
     int Health,
     bool IsAlive,
-    float AimAngleRadians);
+    float AimAngleRadians)
+{
+    public bool FacingRight { get; init; } = true;
+}
 
 // Положение и скорость снаряда в мировых координатах
 public sealed record ProjectileSnapshot(
@@ -56,4 +59,7 @@ public sealed record GameSnapshot(
     IReadOnlyList<CharacterSnapshot> Characters,
     IReadOnlyList<ProjectileSnapshot> Projectiles,
     MatchOutcome Outcome,
-    int? WinnerPlayerId);
+    int? WinnerPlayerId)
+{
+    public int? ActiveCharacterId { get; init; }
+}

@@ -17,8 +17,12 @@ public sealed class TerrainViewModel : IDisposable
     private GameSession? session;
     private bool terrainChanged;
     private bool disposed;
+    private int moveDirection;
+    private bool jumpRequested;
+    private bool endTurnRequested;
 
     public BindableReactiveProperty<TerrainFrame?> Frame { get; } = new(null);
+    public BindableReactiveProperty<GameSnapshot?> Snapshot { get; } = new(null);
     public ITerrainReadOnly? Terrain => disposed ? null : session?.Terrain;
 
     // Читает конфигурацию и вычисляет карту вне потока интерфейса
@@ -38,12 +42,57 @@ public sealed class TerrainViewModel : IDisposable
                     if (session is not null) session.EventOccurred -= OnGameEvent;
                     session = created;
                     session.EventOccurred += OnGameEvent;
+                    moveDirection = 0;
+                    jumpRequested = false;
+                    endTurnRequested = false;
                     Frame.Value = frame;
+                    Snapshot.Value = session.GetSnapshot();
                 }
             }
             finally { operations.Release(); }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    // Сохраняет направление удерживаемых клавиш для следующего физического тика
+    internal void SetMoveDirectionForDebug(int direction) => moveDirection = direction;
+
+    // Передаёт отдельное нажатие прыжка без повторения при удержании
+    internal void JumpForDebug() => jumpRequested = true;
+
+    // Передаёт одиночный запрос отладочного завершения хода
+    internal void EndTurnForDebug() => endTurnRequested = true;
+
+    // Сбрасывает удерживаемые команды при потере фокуса
+    internal void ResetInputForDebug()
+    {
+        moveDirection = 0;
+        jumpRequested = false;
+        endTurnRequested = false;
+    }
+
+    // Последовательно обновляет физику и публикует снимок без пересоздания земли
+    internal void UpdateForDebug(double elapsedSeconds)
+    {
+        if (disposed || !operations.Wait(0)) return;
+        try
+        {
+            if (session is null) return;
+            if (endTurnRequested)
+            {
+                endTurnRequested = false;
+                session.DebugEndTurn();
+            }
+            session.TrySetMoveDirection(moveDirection);
+            if (jumpRequested)
+            {
+                jumpRequested = false;
+                session.TryJump();
+            }
+            session.Update(elapsedSeconds);
+            Snapshot.Value = session.GetSnapshot();
+        }
+        finally { operations.Release(); }
     }
 
     // Завершает разрушение и подготовку буфера до публикации отладочного кадра
@@ -78,12 +127,14 @@ public sealed class TerrainViewModel : IDisposable
     private void OnGameEvent(GameEvent gameEvent)
     {
         if (gameEvent is TerrainChanged) terrainChanged = true;
+        if (gameEvent is TurnChanged) ResetInputForDebug();
     }
 
     // Загружает настройки и создаёт сессию и изображение в рабочем потоке
     private async Task<(GameSession Session, TerrainFrame Frame)> CreateFrameAsync(CancellationToken token)
     {
         TerrainSettings settings;
+        GameSettings gameSettings;
         var loadTimer = Stopwatch.StartNew();
         try
         {
@@ -91,6 +142,9 @@ public sealed class TerrainViewModel : IDisposable
             string json = await File.ReadAllTextAsync(path, token);
             settings = JsonSerializer.Deserialize<TerrainSettings>(json)
                 ?? throw new InvalidDataException("Конфигурация карты пуста.");
+            string gameJson = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "game.settings.json"), token);
+            gameSettings = JsonSerializer.Deserialize<GameSettings>(gameJson)
+                ?? throw new InvalidDataException("Конфигурация игры пуста.");
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
@@ -99,7 +153,7 @@ public sealed class TerrainViewModel : IDisposable
         }
         return await Task.Run(() =>
         {
-            var created = GameSession.Create(settings);
+            var created = GameSession.Create(settings, gameSettings);
             var terrain = created.Generation;
             var timer = Stopwatch.StartNew();
             try
@@ -126,6 +180,7 @@ public sealed class TerrainViewModel : IDisposable
         if (session is not null) session.EventOccurred -= OnGameEvent;
         session = null;
         Frame.Dispose();
+        Snapshot.Dispose();
         lifetime.Dispose();
     }
 }

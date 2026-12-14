@@ -13,10 +13,19 @@ public sealed class TerrainGenerator
     public TerrainModel Generate(TerrainSettings settings) =>
         Generate(settings, TerrainPreset.DirectoryPath, CreateSeed, TerrainGenerationLog.FilePath);
 
+    // Возвращает продолжение случайного потока после полной генерации карты
+    internal TerrainModel Generate(TerrainSettings settings, out Random random) =>
+        Generate(settings, TerrainPreset.DirectoryPath, CreateSeed, TerrainGenerationLog.FilePath, out random);
+
     // Подбирает Seed по первому выбору заготовки и продолжает тот же поток Random
     internal TerrainModel Generate(TerrainSettings settings, string presetDirectory, Func<int> seedSource, string logPath)
+        => Generate(settings, presetDirectory, seedSource, logPath, out _);
+
+    // Сохраняет тот же случайный поток для последующего размещения персонажей
+    private TerrainModel Generate(TerrainSettings settings, string presetDirectory, Func<int> seedSource, string logPath, out Random continuedRandom)
     {
         ArgumentNullException.ThrowIfNull(settings);
+        continuedRandom = null!;
         var timer = Stopwatch.StartNew();
         int? seed = settings.Seed;
         string? mode = seed.HasValue ? "Seed" : settings.PresetSelection;
@@ -52,6 +61,7 @@ public sealed class TerrainGenerator
                 presetName = preset.Name;
                 generated = Generate(seed.Value, random, settings.Width, settings.Height,
                     settings.AnchorCount, settings.Growth, settings.Contours, preset);
+                continuedRandom = random;
                 break;
             }
             result = generated ?? throw new InvalidOperationException(

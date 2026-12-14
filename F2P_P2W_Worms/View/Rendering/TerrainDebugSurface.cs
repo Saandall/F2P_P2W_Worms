@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using F2P_P2W_Worms.Model.Contracts;
 using F2P_P2W_Worms.Model.Terrain;
 
 namespace F2P_P2W_Worms.View.Rendering;
@@ -13,6 +14,20 @@ public sealed class TerrainDebugSurface : FrameworkElement
     private static readonly Pen GridPen = FrozenPen(FrozenBrush("#333333"), 0.5);
     private static readonly Pen EdgePen = FrozenPen(Brushes.Black, 1);
     private BitmapSource? terrainImage;
+    private static readonly Brush FirstTeamBrush = FrozenBrush("#E07569");
+    private static readonly Brush SecondTeamBrush = FrozenBrush("#6DAFE0");
+    private static readonly Pen ActivePen = FrozenPen(Brushes.Yellow, 2);
+    private static readonly Pen FacingPen = FrozenPen(Brushes.White, 2);
+
+    public static readonly DependencyProperty SnapshotProperty = DependencyProperty.Register(
+        nameof(Snapshot), typeof(GameSnapshot), typeof(TerrainDebugSurface),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public GameSnapshot? Snapshot
+    {
+        get => (GameSnapshot?)GetValue(SnapshotProperty);
+        set => SetValue(SnapshotProperty, value);
+    }
 
     public static readonly DependencyProperty FrameProperty = DependencyProperty.Register(
         nameof(Frame), typeof(TerrainFrame), typeof(TerrainDebugSurface),
@@ -51,21 +66,40 @@ public sealed class TerrainDebugSurface : FrameworkElement
         double pixelHeight = ActualHeight / contour.Height;
         var bounds = GetMapBounds(frame);
         dc.DrawImage(terrainImage, bounds);
-        if (!frame.ShowDebugLayers) return;
+        if (frame.ShowDebugLayers)
+        {
+            dc.PushClip(new RectangleGeometry(bounds));
+            double cellWidth = pixelWidth * contour.Width / terrain.Width;
+            double cellHeight = pixelHeight * contour.Height / terrain.Height;
+            for (int x = 0; x <= terrain.Width; x++)
+                dc.DrawLine(GridPen, new Point(bounds.X + x * cellWidth, bounds.Top), new Point(bounds.X + x * cellWidth, bounds.Bottom));
+            for (int y = 0; y <= terrain.Height; y++)
+                dc.DrawLine(GridPen, new Point(bounds.Left, bounds.Y + y * cellHeight), new Point(bounds.Right, bounds.Y + y * cellHeight));
 
-        dc.PushClip(new RectangleGeometry(bounds));
-        double cellWidth = pixelWidth * contour.Width / terrain.Width;
-        double cellHeight = pixelHeight * contour.Height / terrain.Height;
-        for (int x = 0; x <= terrain.Width; x++)
-            dc.DrawLine(GridPen, new Point(bounds.X + x * cellWidth, bounds.Top), new Point(bounds.X + x * cellWidth, bounds.Bottom));
-        for (int y = 0; y <= terrain.Height; y++)
-            dc.DrawLine(GridPen, new Point(bounds.Left, bounds.Y + y * cellHeight), new Point(bounds.Right, bounds.Y + y * cellHeight));
+            // Переводит координаты опоры в центр экранной клетки
+            Point Center(GridPoint point) => new(bounds.X + (point.X + 0.5) * cellWidth, bounds.Y + (point.Y + 0.5) * cellHeight);
+            foreach (var edge in terrain.Edges)
+                dc.DrawLine(EdgePen, Center(terrain.Anchors[edge.StartIndex]), Center(terrain.Anchors[edge.EndIndex]));
+            dc.Pop();
+        }
+        DrawCharacters(dc, bounds, pixelWidth, pixelHeight);
+    }
 
-        // Переводит координаты опоры в центр экранной клетки
-        Point Center(GridPoint point) => new(bounds.X + (point.X + 0.5) * cellWidth, bounds.Y + (point.Y + 0.5) * cellHeight);
-        foreach (var edge in terrain.Edges)
-            dc.DrawLine(EdgePen, Center(terrain.Anchors[edge.StartIndex]), Center(terrain.Anchors[edge.EndIndex]));
-        dc.Pop();
+    // Рисует живые хитбоксы команд и выделяет активного персонажа
+    private void DrawCharacters(DrawingContext dc, Rect bounds, double pixelWidth, double pixelHeight)
+    {
+        if (Snapshot is not { } snapshot) return;
+        foreach (var character in snapshot.Characters)
+        {
+            if (!character.IsAlive) continue;
+            var rectangle = new Rect(bounds.X + character.Position.X * pixelWidth,
+                bounds.Y + character.Position.Y * pixelHeight, character.Size.X * pixelWidth, character.Size.Y * pixelHeight);
+            dc.DrawRectangle(character.PlayerId == 0 ? FirstTeamBrush : SecondTeamBrush,
+                character.Id == snapshot.ActiveCharacterId ? ActivePen : null, rectangle);
+            double eyeX = character.FacingRight ? rectangle.Right - rectangle.Width / 4 : rectangle.Left + rectangle.Width / 4;
+            dc.DrawLine(FacingPen, new Point(eyeX, rectangle.Top + rectangle.Height / 4),
+                new Point(eyeX, rectangle.Top + rectangle.Height / 2));
+        }
     }
 
     // Сохраняет масштаб карты и делит свободную высоту поровну между верхом и низом
