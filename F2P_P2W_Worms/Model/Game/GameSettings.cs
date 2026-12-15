@@ -1,0 +1,72 @@
+using System.IO;
+
+namespace F2P_P2W_Worms.Model.Game;
+
+// Описывает состав команд, размеры персонажей и параметры симуляции
+public sealed class GameSettings
+{
+    public MatchSettings Match { get; init; } = new();
+    public CharacterSettings Character { get; init; } = new();
+    public PhysicsSettings Physics { get; init; } = new();
+    public SpawnSettings Spawn { get; init; } = new();
+
+    // Проверяет численные пределы до создания карты и персонажей
+    internal void Validate()
+    {
+        if (Match is null || Character is null || Physics is null || Spawn is null)
+            throw new InvalidDataException("Не заданы разделы настроек игры.");
+        if (Match.CharactersPerPlayer is < 1 or > 1000)
+            throw new InvalidDataException("Match.CharactersPerPlayer должен быть от 1 до 1000.");
+        Check(Character.Width, 0.01, 100000, "Character.Width");
+        Check(Character.Height, 0.01, 100000, "Character.Height");
+        if (Character.MaxHealth < 1) throw new InvalidDataException("Character.MaxHealth должен быть положительным.");
+        Check(Character.MoveSpeed, 0, 10000, "Character.MoveSpeed");
+        Check(Character.JumpHorizontalSpeed, 0, 10000, "Character.JumpHorizontalSpeed");
+        Check(Character.JumpVerticalSpeed, 0.01, 10000, "Character.JumpVerticalSpeed");
+        if (Character.MaxStepUp is < 0 or > 64)
+            throw new InvalidDataException("Character.MaxStepUp должен быть от 0 до 64.");
+        Check(Physics.Gravity, 0.01, 100000, "Physics.Gravity");
+        Check(Physics.FixedTimeStep, 0.0001, 0.1, "Physics.FixedTimeStep");
+        Check(Spawn.ClearanceWidthFactor, 1, 1000, "Spawn.ClearanceWidthFactor");
+        Check(Spawn.ClearanceHeightFactor, 1, 1000, "Spawn.ClearanceHeightFactor");
+    }
+
+    // Ограничивает конечное число указанным включительным диапазоном
+    private static void Check(double value, double minimum, double maximum, string name)
+    {
+        if (!double.IsFinite(value) || value < minimum || value > maximum)
+            throw new InvalidDataException($"{name} должен быть конечным числом от {minimum} до {maximum}.");
+    }
+}
+
+// Количество персонажей каждого из двух игроков
+public sealed class MatchSettings
+{
+    public int CharactersPerPlayer { get; init; } = 1;
+}
+
+// Размер хитбокса, здоровье, скорости движения и допустимая ступенька
+public sealed class CharacterSettings
+{
+    public float Width { get; init; } = 18;
+    public float Height { get; init; } = 26;
+    public int MaxHealth { get; init; } = 100;
+    public float MoveSpeed { get; init; } = 25;
+    public float JumpHorizontalSpeed { get; init; } = 120;
+    public float JumpVerticalSpeed { get; init; } = 190;
+    public int MaxStepUp { get; init; } = 2;
+}
+
+// Ускорение свободного падения и длительность физического шага
+public sealed class PhysicsSettings
+{
+    public float Gravity { get; init; } = 850;
+    public double FixedTimeStep { get; init; } = 0.0166666667;
+}
+
+// Свободная область над персонажем и по сторонам при размещении
+public sealed class SpawnSettings
+{
+    public float ClearanceWidthFactor { get; init; } = 4;
+    public float ClearanceHeightFactor { get; init; } = 2;
+}
