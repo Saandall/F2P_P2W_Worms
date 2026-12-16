@@ -16,6 +16,8 @@ internal sealed class Character
     internal int Health { get; set; }
     internal bool IsAlive => Health > 0;
     internal bool IsGrounded { get; set; }
+    // Минимальная Y за текущее непрерывное нахождение в воздухе
+    internal float? FallStartY { get; set; }
     internal bool FacingRight { get; set; } = true;
     internal float AimAngleRadians { get; set; }
     internal int? LastStepColumn { get; set; }

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -16,7 +17,7 @@ public sealed class TerrainDebugSurface : FrameworkElement
     private BitmapSource? terrainImage;
     private static readonly Brush FirstTeamBrush = FrozenBrush("#E07569");
     private static readonly Brush SecondTeamBrush = FrozenBrush("#6DAFE0");
-    private static readonly Pen ActivePen = FrozenPen(Brushes.Yellow, 2);
+    private static readonly Typeface HealthTypeface = new("Segoe UI");
     private static readonly Pen FacingPen = FrozenPen(Brushes.White, 2);
 
     public static readonly DependencyProperty SnapshotProperty = DependencyProperty.Register(
@@ -85,7 +86,7 @@ public sealed class TerrainDebugSurface : FrameworkElement
         DrawCharacters(dc, bounds, pixelWidth, pixelHeight);
     }
 
-    // Рисует живые хитбоксы команд и выделяет активного персонажа
+    // Рисует живые хитбоксы команд и текущее здоровье над ними
     private void DrawCharacters(DrawingContext dc, Rect bounds, double pixelWidth, double pixelHeight)
     {
         if (Snapshot is not { } snapshot) return;
@@ -94,11 +95,14 @@ public sealed class TerrainDebugSurface : FrameworkElement
             if (!character.IsAlive) continue;
             var rectangle = new Rect(bounds.X + character.Position.X * pixelWidth,
                 bounds.Y + character.Position.Y * pixelHeight, character.Size.X * pixelWidth, character.Size.Y * pixelHeight);
-            dc.DrawRectangle(character.PlayerId == 0 ? FirstTeamBrush : SecondTeamBrush,
-                character.Id == snapshot.ActiveCharacterId ? ActivePen : null, rectangle);
+            dc.DrawRectangle(character.PlayerId == 0 ? FirstTeamBrush : SecondTeamBrush, null, rectangle);
             double eyeX = character.FacingRight ? rectangle.Right - rectangle.Width / 4 : rectangle.Left + rectangle.Width / 4;
             dc.DrawLine(FacingPen, new Point(eyeX, rectangle.Top + rectangle.Height / 4),
                 new Point(eyeX, rectangle.Top + rectangle.Height / 2));
+            var health = new FormattedText(character.Health.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight, HealthTypeface, 12,
+                character.Id == snapshot.ActiveCharacterId ? Brushes.Yellow : Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            dc.DrawText(health, new Point(rectangle.X + (rectangle.Width - health.Width) / 2, rectangle.Top - health.Height - 2));
         }
     }
 

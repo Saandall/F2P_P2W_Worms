@@ -50,10 +50,11 @@ internal static class CharacterPhysics
 
     // Обновляет опору, горизонтальное перемещение и свободное падение за один шаг
     internal static void Step(Character character, ITerrainReadOnly terrain, GameSettings settings,
-        int moveDirection, bool controlled, double dt)
+        int moveDirection, bool controlled, double dt, Action<Character, double>? onLanding = null)
     {
         if (!character.IsAlive) return;
-        character.IsGrounded = character.Velocity.Y >= 0 && HasSupport(terrain, character.Position, character.Size);
+        TrackFall(character, terrain, onLanding);
+        if (!character.IsAlive) return;
         // Потеря опоры сбрасывает ограничение подъёма на одном столбце
         if (!character.IsGrounded) character.LastStepColumn = null;
         if (character.IsGrounded)
@@ -68,21 +69,39 @@ internal static class CharacterPhysics
         }
 
         MoveHorizontal(character, terrain, character.Velocity.X * dt,
-            character.IsGrounded && controlled && moveDirection != 0 ? settings.Character.MaxStepUp : 0);
+            character.IsGrounded && controlled && moveDirection != 0 ? settings.Character.MaxStepUp : 0, onLanding);
+        if (!character.IsAlive) return;
 
         // Опора после горизонтального перемещения определяет начало свободного падения
         character.IsGrounded = character.Velocity.Y >= 0 && HasSupport(terrain, character.Position, character.Size);
         if (!character.IsGrounded)
             character.Velocity = new(character.Velocity.X, character.Velocity.Y + (float)(settings.Physics.Gravity * dt));
         else character.Velocity = new(character.Velocity.X, 0);
-        MoveVertical(character, terrain, character.Velocity.Y * dt);
+        MoveVertical(character, terrain, character.Velocity.Y * dt, onLanding);
+        if (!character.IsAlive) return;
         if (character.Velocity.Y >= 0) character.JumpHorizontalVelocity = 0;
         character.IsGrounded = character.Velocity.Y >= 0 && HasSupport(terrain, character.Position, character.Size);
         if (character.IsGrounded) character.Velocity = new(character.Velocity.X, 0);
     }
 
+    // Запоминает верхнюю точку в воздухе и сообщает высоту при фактическом появлении опоры
+    private static void TrackFall(Character character, ITerrainReadOnly terrain, Action<Character, double>? onLanding)
+    {
+        character.IsGrounded = character.Velocity.Y >= 0 && HasSupport(terrain, character.Position, character.Size);
+        if (!character.IsGrounded)
+        {
+            character.FallStartY = Math.Min(character.FallStartY ?? character.Position.Y, character.Position.Y);
+            return;
+        }
+        if (character.FallStartY is not { } startY) return;
+        character.FallStartY = null;
+        character.Velocity = new(character.Velocity.X, 0);
+        onLanding?.Invoke(character, Math.Max(0, (double)character.Position.Y - startY));
+    }
+
     // Проверяет горизонтальный путь отрезками длиной не более одного пикселя
-    private static void MoveHorizontal(Character character, ITerrainReadOnly terrain, double distance, int maxStepUp)
+    private static void MoveHorizontal(Character character, ITerrainReadOnly terrain, double distance, int maxStepUp,
+        Action<Character, double>? onLanding)
     {
         int direction = Math.Sign(distance);
         double remaining = Math.Abs(distance);
@@ -105,9 +124,12 @@ internal static class CharacterPhysics
                 {
                     character.Position = Contact(terrain, old, target, character.Size, true);
                     character.Velocity = new(0, character.Velocity.Y);
+                    TrackFall(character, terrain, onLanding);
                     return;
                 }
             }
+            TrackFall(character, terrain, onLanding);
+            if (!character.IsAlive) return;
             remaining -= amount;
             if (character.Position.X == old.X) return;
         }
@@ -130,7 +152,8 @@ internal static class CharacterPhysics
     }
 
     // Проверяет вертикальный путь и останавливается на ближайшей поверхности
-    private static void MoveVertical(Character character, ITerrainReadOnly terrain, double distance)
+    private static void MoveVertical(Character character, ITerrainReadOnly terrain, double distance,
+        Action<Character, double>? onLanding)
     {
         if (distance > 0)
             distance = Math.Min(distance, Math.Max(0, terrain.Height - ((double)character.Position.Y + character.Size.Y)));
@@ -145,9 +168,12 @@ internal static class CharacterPhysics
             {
                 character.Position = Contact(terrain, old, target, character.Size, false);
                 character.Velocity = new(character.Velocity.X, 0);
+                TrackFall(character, terrain, onLanding);
                 return;
             }
             character.Position = target;
+            TrackFall(character, terrain, onLanding);
+            if (!character.IsAlive) return;
             remaining -= amount;
             if (character.Position.Y == old.Y) return;
         }

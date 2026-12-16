@@ -10,5 +10,10 @@
     "MaxStepUp": 2
   },
   "Physics": { "Gravity": 850, "FixedTimeStep": 0.0166666667 },
-  "Spawn": { "ClearanceWidthFactor": 4.0, "ClearanceHeightFactor": 2.0 }
+  "Spawn": { "ClearanceWidthFactor": 4.0, "ClearanceHeightFactor": 2.0 },
+  "Damage": {
+    "FallDamageEnabled": true,
+    "SafeFallHeight": 60,
+    "FallDamagePerPixel": 0.1
+  }
 }

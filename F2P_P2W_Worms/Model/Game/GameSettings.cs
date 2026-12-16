@@ -9,11 +9,12 @@ public sealed class GameSettings
     public CharacterSettings Character { get; init; } = new();
     public PhysicsSettings Physics { get; init; } = new();
     public SpawnSettings Spawn { get; init; } = new();
+    public DamageSettings Damage { get; init; } = new();
 
     // Проверяет численные пределы до создания карты и персонажей
     internal void Validate()
     {
-        if (Match is null || Character is null || Physics is null || Spawn is null)
+        if (Match is null || Character is null || Physics is null || Spawn is null || Damage is null)
             throw new InvalidDataException("Не заданы разделы настроек игры.");
         if (Match.CharactersPerPlayer is < 1 or > 1000)
             throw new InvalidDataException("Match.CharactersPerPlayer должен быть от 1 до 1000.");
@@ -29,6 +30,8 @@ public sealed class GameSettings
         Check(Physics.FixedTimeStep, 0.0001, 0.1, "Physics.FixedTimeStep");
         Check(Spawn.ClearanceWidthFactor, 1, 1000, "Spawn.ClearanceWidthFactor");
         Check(Spawn.ClearanceHeightFactor, 1, 1000, "Spawn.ClearanceHeightFactor");
+        Check(Damage.SafeFallHeight, 0, double.MaxValue, "Damage.SafeFallHeight");
+        Check(Damage.FallDamagePerPixel, 0, double.MaxValue, "Damage.FallDamagePerPixel");
     }
 
     // Ограничивает конечное число указанным включительным диапазоном
@@ -69,4 +72,12 @@ public sealed class SpawnSettings
 {
     public float ClearanceWidthFactor { get; init; } = 4;
     public float ClearanceHeightFactor { get; init; } = 2;
+}
+
+// Включает урон от падения и задаёт безопасную высоту и урон на пиксель
+public sealed class DamageSettings
+{
+    public bool FallDamageEnabled { get; init; } = true;
+    public double SafeFallHeight { get; init; } = 60;
+    public double FallDamagePerPixel { get; init; } = 0.1;
 }

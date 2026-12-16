@@ -13,6 +13,8 @@ public sealed class GameSession
     private readonly TerrainMap terrain;
     private readonly GameSettings settings;
     private double accumulatedTime;
+    private bool processingPhysicsStep;
+    private readonly Action<Character, double> landingHandler;
     private const double MaxUpdateDuration = 0.25;
 
     public ITerrainReadOnly Terrain => terrain;
@@ -29,6 +31,7 @@ public sealed class GameSession
     {
         Generation = generation;
         settings = gameSettings;
+        landingHandler = ApplyFallDamage;
         ShowDebugLayers = terrainSettings.ShowDebugLayers;
         terrain = new TerrainMap(generation.FilledMap!, generation.ContourMap!, terrainSettings.Grass);
         state = new GameState(CharacterSpawner.Spawn(terrain, settings, random));
@@ -81,6 +84,7 @@ public sealed class GameSession
         character.JumpHorizontalVelocity = character.FacingRight ? settings.Character.JumpHorizontalSpeed : -settings.Character.JumpHorizontalSpeed;
         character.Velocity = new(character.JumpHorizontalVelocity, -settings.Character.JumpVerticalSpeed);
         character.IsGrounded = false;
+        character.FallStartY = character.Position.Y;
         character.LastStepColumn = null;
         return ActionResult.Ok();
     }
@@ -118,22 +122,64 @@ public sealed class GameSession
         while (accumulatedTime + step * 1e-9 >= step)
         {
             accumulatedTime = Math.Max(0, accumulatedTime - step);
-            foreach (var character in state.Characters)
+            processingPhysicsStep = true;
+            try
             {
-                if (!character.IsAlive) continue;
-                CharacterPhysics.Step(character, terrain, settings, state.MoveDirection, character.Id == state.ActiveCharacterId, step);
-                // Нижняя граница завершает жизнь персонажа и сохраняет запись в составе
-                if (character.Position.Y + character.Size.Y < terrain.Height) continue;
-                int oldHp = character.Health;
-                character.Health = 0;
-                character.Velocity = Vector2.Zero;
-                character.JumpHorizontalVelocity = 0;
-                character.IsGrounded = false;
-                EventOccurred?.Invoke(new HealthChanged(character.Id, oldHp, 0));
-                if (character.Id == state.ActiveCharacterId) AdvanceTurn();
+                foreach (var character in state.Characters)
+                {
+                    if (!character.IsAlive) continue;
+                    CharacterPhysics.Step(character, terrain, settings, state.MoveDirection, character.Id == state.ActiveCharacterId, step, landingHandler);
+                    if (character.IsAlive && character.Position.Y + character.Size.Y >= terrain.Height)
+                        ApplyDamage(character, character.Health);
+                }
             }
+            finally { processingPhysicsStep = false; }
+            // Очередь выбирается после обновления всего состава за фиксированный шаг
+            if (state.ActiveCharacterId is not null && state.ActiveCharacter is null) AdvanceTurn();
         }
     }
+
+    // Применяет внутреннее игровое воздействие к персонажу по его Id
+    internal void ApplyDamage(int characterId, int damage)
+    {
+        var character = state.Characters.Find(item => item.Id == characterId);
+        if (character is not null) ApplyDamage(character, damage);
+    }
+
+    // Уменьшает здоровье без переполнения и сообщает фактическое изменение
+    private void ApplyDamage(Character character, int damage)
+    {
+        if (!character.IsAlive || damage <= 0) return;
+        int oldHp = character.Health;
+        character.Health = damage >= oldHp ? 0 : oldHp - damage;
+        if (!character.IsAlive) KillCharacter(character);
+        EventOccurred?.Invoke(new HealthChanged(character.Id, oldHp, character.Health));
+        if (!character.IsAlive && character.Id == state.ActiveCharacterId && !processingPhysicsStep) AdvanceTurn();
+    }
+
+    // Завершает физическое состояние погибшего персонажа без удаления из состава
+    private void KillCharacter(Character character)
+    {
+        character.Velocity = Vector2.Zero;
+        character.JumpHorizontalVelocity = 0;
+        character.IsGrounded = false;
+        character.FallStartY = null;
+        character.LastStepColumn = null;
+        if (character.Id == state.ActiveCharacterId) state.MoveDirection = 0;
+    }
+
+    // Переводит превышение безопасной высоты в целые HP с округлением половин вверх
+    internal int CalculateFallDamage(double fallHeight)
+    {
+        var damage = settings.Damage;
+        if (!damage.FallDamageEnabled || !double.IsFinite(fallHeight) || fallHeight <= damage.SafeFallHeight || damage.FallDamagePerPixel == 0)
+            return 0;
+        double amount = (fallHeight - damage.SafeFallHeight) * damage.FallDamagePerPixel;
+        return amount >= int.MaxValue ? int.MaxValue : (int)Math.Round(amount, MidpointRounding.AwayFromZero);
+    }
+
+    // Наносит урон непосредственно при приземлении через общий механизм здоровья
+    private void ApplyFallDamage(Character character, double fallHeight) => ApplyDamage(character, CalculateFallDamage(fallHeight));
 
     // Завершает текущий отладочный ход и передаёт управление по очереди команд
     public void DebugEndTurn() => AdvanceTurn();
