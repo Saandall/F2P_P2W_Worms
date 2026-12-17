@@ -6,6 +6,30 @@
       "FireMode": "StraightRaycast",
       "Damage": 25,
       "Range": 400
+    },
+    {
+      "Id": "bazooka",
+      "Name": "Базука",
+      "FireMode": "ChargedBallistic",
+      "Damage": 50,
+      "MinSpeed": 100,
+      "MaxSpeed": 1500,
+      "ChargeDuration": 2,
+      "ExplosionRadius": 45,
+      "DetonationDelaySeconds": 0,
+      "BounceFactor": 0
+    },
+    {
+      "Id": "grenade",
+      "Name": "Граната",
+      "FireMode": "ChargedBallistic",
+      "Damage": 40,
+      "MinSpeed": 100,
+      "MaxSpeed": 1300,
+      "ChargeDuration": 2,
+      "ExplosionRadius": 35,
+      "DetonationDelaySeconds": 5,
+      "BounceFactor": 0.5
     }
   ]
 }

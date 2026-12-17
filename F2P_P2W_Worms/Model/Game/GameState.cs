@@ -6,7 +6,12 @@ namespace F2P_P2W_Worms.Model.Game;
 // Хранит внутреннее состояние матча и формирует снимки
 internal sealed class GameState
 {
-    private readonly IReadOnlyList<ProjectileSnapshot> projectiles = Array.AsReadOnly(Array.Empty<ProjectileSnapshot>());
+    internal List<Projectile> Projectiles { get; } = [];
+    internal int NextProjectileId { get; set; }
+    internal bool IsShotCharging { get; set; }
+    internal double ChargeElapsed { get; set; }
+    internal float ShotCharge01 { get; set; }
+    internal WeaponFireMode SelectedWeaponFireMode { get; set; }
     internal List<Character> Characters { get; }
     internal int? ActiveCharacterId { get; set; }
     internal int MoveDirection { get; set; }
@@ -24,16 +29,16 @@ internal sealed class GameState
 
     // Возвращает снимок без изменяемых игровых сущностей
     internal GameSnapshot GetSnapshot() => new(
-        MatchPhase.TurnActive,
+        Projectiles.Count > 0 ? MatchPhase.ProjectileFlying : MatchPhase.TurnActive,
         ActiveCharacter?.PlayerId ?? -1,
         0,
         SelectedWeaponId,
-        WeaponFireMode.StraightRaycast,
-        false,
-        0,
+        SelectedWeaponFireMode,
+        IsShotCharging,
+        ShotCharge01,
         HasAttackedThisTurn,
         Array.AsReadOnly(Characters.Select(character => character.GetSnapshot()).ToArray()),
-        projectiles,
+        Array.AsReadOnly(Projectiles.Select(projectile => projectile.GetSnapshot()).ToArray()),
         MatchOutcome.InProgress,
         null)
     {

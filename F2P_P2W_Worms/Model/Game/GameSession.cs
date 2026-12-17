@@ -27,6 +27,8 @@ public sealed class GameSession
     public bool ShowDebugLayers { get; }
 
     public event Action<GameEvent>? EventOccurred;
+    private ActionError? BusyError => state.IsShotCharging ? ActionError.ChargingInProgress :
+        state.Projectiles.Count > 0 ? ActionError.InvalidPhase : null;
 
     // Сохраняет результат генерации и создаёт независимую физическую маску
     private GameSession(TerrainModel generation, TerrainSettings terrainSettings, GameSettings gameSettings,
@@ -75,6 +77,7 @@ public sealed class GameSession
         if (direction is < -1 or > 1) return ActionResult.Reject(ActionError.InvalidArgument);
         var character = state.ActiveCharacter;
         if (character is null) return ActionResult.Reject(ActionError.CharacterUnavailable);
+        if (BusyError is { } busy) return ActionResult.Reject(busy);
         if (character.Velocity.Y < 0 || !CharacterPhysics.HasSupport(terrain, character.Position, character.Size))
             return ActionResult.Reject(ActionError.InvalidPhase);
         state.MoveDirection = direction;
@@ -92,6 +95,7 @@ public sealed class GameSession
     {
         var character = state.ActiveCharacter;
         if (character is null) return ActionResult.Reject(ActionError.CharacterUnavailable);
+        if (BusyError is { } busy) return ActionResult.Reject(busy);
         if (character.Velocity.Y < 0 || !CharacterPhysics.HasSupport(terrain, character.Position, character.Size))
             return ActionResult.Reject(ActionError.InvalidPhase);
         state.MoveDirection = 0;
@@ -108,6 +112,7 @@ public sealed class GameSession
     {
         if (!float.IsFinite(angleRadians)) return ActionResult.Reject(ActionError.InvalidArgument);
         if (state.ActiveCharacter is not { } character) return ActionResult.Reject(ActionError.CharacterUnavailable);
+        if (BusyError is { } busy) return ActionResult.Reject(busy);
         float angle = (float)Math.IEEERemainder(angleRadians, Math.Tau);
         double x = Math.Cos(angle);
         if ((character.FacingRight ? x : -x) < -1e-7) return ActionResult.Reject(ActionError.InvalidArgument);
@@ -121,8 +126,10 @@ public sealed class GameSession
         if (weaponId is null || (weaponId.Length > 0 && string.IsNullOrWhiteSpace(weaponId)))
             return ActionResult.Reject(ActionError.InvalidArgument);
         if (state.ActiveCharacter is null) return ActionResult.Reject(ActionError.CharacterUnavailable);
+        if (BusyError is { } busy) return ActionResult.Reject(busy);
         if (weaponId.Length > 0 && !weapons.ContainsKey(weaponId)) return ActionResult.Reject(ActionError.ItemUnavailable);
         state.SelectedWeaponId = weaponId;
+        state.SelectedWeaponFireMode = weaponId.Length == 0 ? WeaponFireMode.StraightRaycast : weapons[weaponId].FireMode!.Value;
         return ActionResult.Ok();
     }
 
@@ -134,10 +141,20 @@ public sealed class GameSession
     public ActionResult TryAttackPressed()
     {
         if (state.ActiveCharacter is not { } character) return ActionResult.Reject(ActionError.CharacterUnavailable);
+        if (BusyError is { } busy) return ActionResult.Reject(busy);
         if (state.HasAttackedThisTurn) return ActionResult.Reject(ActionError.AlreadyAttacked);
         if (!weapons.TryGetValue(state.SelectedWeaponId, out var weapon)) return ActionResult.Reject(ActionError.ItemUnavailable);
         if (character.Velocity.Y < 0 || !CharacterPhysics.HasSupport(terrain, character.Position, character.Size))
             return ActionResult.Reject(ActionError.InvalidPhase);
+        if (weapon.FireMode == WeaponFireMode.ChargedBallistic)
+        {
+            state.IsShotCharging = true;
+            state.ChargeElapsed = 0;
+            state.ShotCharge01 = 0;
+            state.MoveDirection = 0;
+            character.Velocity = Vector2.Zero;
+            return ActionResult.Ok();
+        }
         var hit = HitscanAttack.Execute(terrain, state.Characters, character, weapon);
         state.HasAttackedThisTurn = true;
         state.MoveDirection = 0;
@@ -149,8 +166,76 @@ public sealed class GameSession
     }
 
     // Обрабатывает отпускание кнопки атаки
-    public ActionResult TryAttackReleased() => state.ActiveCharacter is null
-        ? ActionResult.Reject(ActionError.CharacterUnavailable) : ActionResult.Ok();
+    public ActionResult TryAttackReleased()
+    {
+        if (state.IsShotCharging) return ReleaseProjectile();
+        return state.ActiveCharacter is null ? ActionResult.Reject(ActionError.CharacterUnavailable) : ActionResult.Ok();
+    }
+
+    // Сбрасывает накопленный заряд без расхода атаки
+    private void CancelCharge()
+    {
+        state.IsShotCharging = false;
+        state.ChargeElapsed = 0;
+        state.ShotCharge01 = 0;
+    }
+
+    // Создаёт снаряд из центра стрелка и фиксирует фактическую силу выстрела
+    private ActionResult ReleaseProjectile()
+    {
+        var character = state.ActiveCharacter;
+        if (character is null || character.Velocity.Y < 0 || !CharacterPhysics.HasSupport(terrain, character.Position, character.Size))
+        {
+            CancelCharge();
+            return ActionResult.Reject(character is null ? ActionError.CharacterUnavailable : ActionError.InvalidPhase);
+        }
+        var weapon = weapons[state.SelectedWeaponId];
+        float power = state.ShotCharge01;
+        float speed = (float)(weapon.MinSpeed!.Value + ((double)weapon.MaxSpeed!.Value - weapon.MinSpeed.Value) * power);
+        double x = Math.Cos(character.AimAngleRadians), y = Math.Sin(character.AimAngleRadians);
+        var direction = new Vector2((float)(Math.Abs(x) < 1e-7 ? 0 : x), (float)(Math.Abs(y) < 1e-7 ? 0 : y));
+        state.Projectiles.Add(new Projectile(state.NextProjectileId++, character.Id, weapon, character.Position + character.Size / 2, direction * speed));
+        CancelCharge();
+        state.HasAttackedThisTurn = true;
+        EventOccurred?.Invoke(new ShotFired(character.Id, weapon.Id, power, speed));
+        return ActionResult.Ok();
+    }
+
+    // Продвигает заряд только по игровому времени при сохранённой опоре
+    private void UpdateCharge(double dt)
+    {
+        if (!state.IsShotCharging) return;
+        if (state.ActiveCharacter is not { } character || character.Velocity.Y < 0 ||
+            !CharacterPhysics.HasSupport(terrain, character.Position, character.Size)) { CancelCharge(); return; }
+        double duration = weapons[state.SelectedWeaponId].ChargeDuration!.Value;
+        state.ChargeElapsed = Math.Min(duration, state.ChargeElapsed + dt);
+        state.ShotCharge01 = (float)(state.ChargeElapsed / duration);
+        if (state.ChargeElapsed + 1e-9 >= duration) { state.ShotCharge01 = 1; ReleaseProjectile(); }
+    }
+
+    // Обновляет снаряды и передаёт результаты столкновений общему механизму взрыва
+    private void UpdateProjectiles(double dt)
+    {
+        for (int i = state.Projectiles.Count - 1; i >= 0; i--)
+        {
+            var projectile = state.Projectiles[i];
+            var result = BallisticPhysics.Step(projectile, terrain, state.Characters, settings.Physics, dt);
+            if (result == ProjectileStepResult.Flying) continue;
+            state.Projectiles.RemoveAt(i);
+            if (result == ProjectileStepResult.Explode) Explode(projectile.Position, projectile.Weapon.ExplosionRadius!.Value);
+        }
+    }
+
+    // Разрушает круг земли и сообщает взрыв независимо от наличия материала
+    private void Explode(Vector2 center, float radius)
+    {
+        TerrainRect? area = null;
+        if ((double)center.X >= int.MinValue && (double)center.X <= int.MaxValue && (double)center.Y >= int.MinValue && (double)center.Y <= int.MaxValue)
+            area = terrain.DestroyCircle((int)Math.Round(center.X, MidpointRounding.AwayFromZero),
+                (int)Math.Round(center.Y, MidpointRounding.AwayFromZero), (int)Math.Round(radius, MidpointRounding.AwayFromZero));
+        EventOccurred?.Invoke(new ExplosionOccurred(center, radius));
+        if (area is { } changed) EventOccurred?.Invoke(new TerrainChanged(changed));
+    }
 
     // Обновляет игровое состояние за указанный интервал времени
     public void Update(double deltaTimeSeconds)
@@ -172,6 +257,8 @@ public sealed class GameSession
                     if (character.IsAlive && character.Position.Y + character.Size.Y >= terrain.Height)
                         ApplyDamage(character, character.Health);
                 }
+                UpdateProjectiles(step);
+                UpdateCharge(step);
             }
             finally { processingPhysicsStep = false; }
             // Очередь выбирается после обновления всего состава за фиксированный шаг
@@ -206,6 +293,7 @@ public sealed class GameSession
         character.FallStartY = null;
         character.LastStepColumn = null;
         if (character.Id == state.ActiveCharacterId) state.MoveDirection = 0;
+        if (character.Id == state.ActiveCharacterId) CancelCharge();
     }
 
     // Переводит превышение безопасной высоты в целые HP с округлением половин вверх
@@ -227,6 +315,7 @@ public sealed class GameSession
     // Выбирает следующую живую команду и продолжает её собственную очередь персонажей
     private void AdvanceTurn()
     {
+        if (state.IsShotCharging || state.Projectiles.Count > 0) return;
         var previous = state.Characters.Find(character => character.Id == state.ActiveCharacterId);
         int firstPlayer = previous is null ? 0 : 1 - previous.PlayerId;
         Character? next = null;

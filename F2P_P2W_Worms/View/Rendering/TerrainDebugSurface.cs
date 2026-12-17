@@ -96,6 +96,29 @@ public sealed class TerrainDebugSurface : FrameworkElement
         }
         DrawCharacters(dc, bounds, pixelWidth, pixelHeight);
         DrawWeapons(dc, bounds, pixelWidth, pixelHeight);
+        DrawProjectiles(dc, bounds, pixelWidth, pixelHeight);
+    }
+
+    // Рисует снаряды, целый отсчёт детонации и полоску текущего заряда
+    private void DrawProjectiles(DrawingContext dc, Rect bounds, double pixelWidth, double pixelHeight)
+    {
+        if (Snapshot is not { } snapshot) return;
+        foreach (var projectile in snapshot.Projectiles)
+        {
+            var point = new Point(bounds.X + projectile.Position.X * pixelWidth, bounds.Y + projectile.Position.Y * pixelHeight);
+            dc.DrawEllipse(projectile.WeaponId == "grenade" ? Brushes.LightGreen : Brushes.Orange, null, point, 3, 3);
+            if (projectile.DetonationSecondsRemaining is { } seconds)
+            {
+                var text = new FormattedText(seconds.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture,
+                    FlowDirection.LeftToRight, HealthTypeface, 12, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+                dc.DrawText(text, new Point(point.X - text.Width / 2, point.Y - text.Height - 5));
+            }
+        }
+        if (!snapshot.IsShotCharging || snapshot.Characters.FirstOrDefault(c => c.Id == snapshot.ActiveCharacterId && c.IsAlive) is not { } body) return;
+        double x = bounds.X + (body.Position.X + body.Size.X / 2) * pixelWidth - 18;
+        double y = bounds.Y + (body.Position.Y + body.Size.Y) * pixelHeight + 4;
+        dc.DrawRectangle(Brushes.Black, null, new Rect(x, y, 36, 4));
+        dc.DrawRectangle(Brushes.Gold, null, new Rect(x, y, 36 * snapshot.ShotCharge01, 4));
     }
 
     // Рисует точку прицела и временные отрезки выстрелов в мировых координатах

@@ -14,6 +14,12 @@ public sealed record WeaponDefinition
     public WeaponFireMode? FireMode { get; init; }
     public int Damage { get; init; }
     public float Range { get; init; }
+    public float? MinSpeed { get; init; }
+    public float? MaxSpeed { get; init; }
+    public double? ChargeDuration { get; init; }
+    public float? ExplosionRadius { get; init; }
+    public int? DetonationDelaySeconds { get; init; }
+    public float? BounceFactor { get; init; }
 }
 
 // Загружает и проверяет каталог оружия до создания сессии
@@ -21,7 +27,13 @@ public sealed class WeaponsSettings
 {
     [JsonRequired]
     public WeaponDefinition[] Weapons { get; init; } =
-    [new() { Id = "pistol", Name = "Пистолет", FireMode = WeaponFireMode.StraightRaycast, Damage = 25, Range = 400 }];
+    [
+        new() { Id = "pistol", Name = "Пистолет", FireMode = WeaponFireMode.StraightRaycast, Damage = 25, Range = 400 },
+        new() { Id = "bazooka", Name = "Базука", FireMode = WeaponFireMode.ChargedBallistic, Damage = 50,
+            MinSpeed = 100, MaxSpeed = 1500, ChargeDuration = 2, ExplosionRadius = 45, DetonationDelaySeconds = 0, BounceFactor = 0 },
+        new() { Id = "grenade", Name = "Граната", FireMode = WeaponFireMode.ChargedBallistic, Damage = 40,
+            MinSpeed = 100, MaxSpeed = 1300, ChargeDuration = 2, ExplosionRadius = 35, DetonationDelaySeconds = 5, BounceFactor = .5f }
+    ];
 
     // Читает типизированный JSON и проверяет обязательные параметры оружия
     public static WeaponsSettings FromJson(string json)
@@ -42,12 +54,26 @@ public sealed class WeaponsSettings
             if (weapon is null || string.IsNullOrWhiteSpace(weapon.Id) || weapon.Id != weapon.Id.Trim() ||
                 weapon.Id.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not ('_' or '-')) || string.IsNullOrWhiteSpace(weapon.Name) || weapon.Name.Any(char.IsControl))
                 throw new InvalidDataException("Некорректный идентификатор или название оружия.");
-            if (weapon.FireMode != WeaponFireMode.StraightRaycast)
+            if (weapon.FireMode is not (WeaponFireMode.StraightRaycast or WeaponFireMode.ChargedBallistic))
                 throw new InvalidDataException($"Оружие {weapon.Id}: неподдерживаемый режим стрельбы.");
-            if (weapon.Damage <= 0 || !float.IsFinite(weapon.Range) || weapon.Range <= 0)
-                throw new InvalidDataException($"Оружие {weapon.Id}: урон и конечная дальность должны быть положительными.");
+            if (!float.IsFinite(weapon.Range) || (weapon.MinSpeed is { } min && !float.IsFinite(min)) ||
+                (weapon.MaxSpeed is { } max && !float.IsFinite(max)) || (weapon.ChargeDuration is { } charge && !double.IsFinite(charge)) ||
+                (weapon.ExplosionRadius is { } radius && !float.IsFinite(radius)) || (weapon.BounceFactor is { } factor && !float.IsFinite(factor)))
+                throw new InvalidDataException($"Оружие {weapon.Id}: числовые параметры должны быть конечными.");
+            if (weapon.Damage <= 0) throw new InvalidDataException($"Оружие {weapon.Id}: урон должен быть положительным.");
+            if (weapon.FireMode == WeaponFireMode.StraightRaycast && (!float.IsFinite(weapon.Range) || weapon.Range <= 0))
+                throw new InvalidDataException($"Оружие {weapon.Id}: дальность должна быть конечной и положительной.");
+            if (weapon.FireMode == WeaponFireMode.ChargedBallistic &&
+                (!Positive(weapon.MinSpeed) || !Positive(weapon.MaxSpeed) || weapon.MinSpeed > weapon.MaxSpeed ||
+                weapon.ChargeDuration is not { } duration || !double.IsFinite(duration) || duration <= 0 ||
+                !Positive(weapon.ExplosionRadius) || (double)weapon.ExplosionRadius.GetValueOrDefault() > int.MaxValue ||
+                weapon.DetonationDelaySeconds is null or < 0 || weapon.BounceFactor is not { } bounce || !float.IsFinite(bounce) || bounce < 0 || bounce > 1))
+                throw new InvalidDataException($"Оружие {weapon.Id}: некорректные параметры баллистики.");
             if (!catalog.TryAdd(weapon.Id, weapon)) throw new InvalidDataException($"Повторный Id оружия: {weapon.Id}.");
         }
         return catalog;
     }
+
+    // Проверяет обязательное конечное положительное значение
+    private static bool Positive(float? value) => value is { } number && float.IsFinite(number) && number > 0;
 }

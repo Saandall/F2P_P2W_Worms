@@ -5,7 +5,11 @@ using F2P_P2W_Worms.Model.Entities;
 namespace F2P_P2W_Worms.Model.Weapons;
 
 // Содержит ближайшее пересечение или конец свободного луча
-internal readonly record struct RayHit(Vector2 End, double Distance, int? CharacterId, bool HitTerrain);
+internal readonly record struct RayHit(Vector2 End, double Distance, int? CharacterId, bool HitTerrain)
+{
+    internal Vector2 Normal { get; init; }
+    internal bool HasHit => HitTerrain || CharacterId.HasValue;
+}
 
 // Находит первое препятствие в пиксельной земле и прямоугольных хитбоксах
 internal static class WorldRaycast
@@ -17,22 +21,30 @@ internal static class WorldRaycast
         double dx = direction.X, dy = direction.Y;
         double length = Math.Sqrt(dx * dx + dy * dy);
         dx /= length; dy /= length;
-        double? ground = TraceTerrain(terrain, origin, dx, dy, range);
-        double nearest = ground ?? range;
+        var ground = TraceTerrain(terrain, origin, dx, dy, range);
+        double nearest = ground?.Distance ?? range;
+        var normal = ground?.Normal ?? Vector2.Zero;
         bool hitTerrain = ground.HasValue;
         int? target = null;
         foreach (var character in characters)
         {
             if (character.Id == shooterId || !character.IsAlive) continue;
             double enter = 0, exit = range;
+            double previous = enter;
+            var characterNormal = new Vector2((float)-dx, (float)-dy);
             if (!Clip(origin.X, dx, character.Position.X, (double)character.Position.X + character.Size.X, ref enter, ref exit) ||
-                !Clip(origin.Y, dy, character.Position.Y, (double)character.Position.Y + character.Size.Y, ref enter, ref exit)) continue;
+                enter > range) continue;
+            if (enter > previous) characterNormal = new(-Math.Sign(dx), 0);
+            previous = enter;
+            if (!Clip(origin.Y, dy, character.Position.Y, (double)character.Position.Y + character.Size.Y, ref enter, ref exit)) continue;
+            if (enter > previous) characterNormal = new(0, -Math.Sign(dy));
             if (enter < nearest || (enter == nearest && !hitTerrain && target is null))
             {
                 nearest = enter; target = character.Id; hitTerrain = false;
+                normal = characterNormal;
             }
         }
-        return new(new Vector2((float)(origin.X + dx * nearest), (float)(origin.Y + dy * nearest)), nearest, target, hitTerrain);
+        return new(new Vector2((float)(origin.X + dx * nearest), (float)(origin.Y + dy * nearest)), nearest, target, hitTerrain) { Normal = normal };
     }
 
     // Отсекает луч по одной паре границ методом интервалов
@@ -50,7 +62,7 @@ internal static class WorldRaycast
         direction == 0 ? double.PositiveInfinity : ((step > 0 ? cell + 1.0 : cell) - origin) / direction;
 
     // Обходит пересечённые клетки DDA только внутри карты, сохраняя воздух снаружи
-    private static double? TraceTerrain(ITerrainReadOnly terrain, Vector2 origin, double dx, double dy, double range)
+    private static (double Distance, Vector2 Normal)? TraceTerrain(ITerrainReadOnly terrain, Vector2 origin, double dx, double dy, double range)
     {
         double enter = 0, exit = range;
         if (!Clip(origin.X, dx, 0, terrain.Width, ref enter, ref exit) ||
@@ -63,21 +75,25 @@ internal static class WorldRaycast
         double nextX = NextBoundary(x, sx, origin.X, dx);
         double nextY = NextBoundary(y, sy, origin.Y, dy);
         double current = enter;
+        var normal = new Vector2((float)-dx, (float)-dy);
         while (x >= 0 && x < terrain.Width && y >= 0 && y < terrain.Height && current <= exit)
         {
-            if (terrain.IsSolid(x, y)) return current;
+            if (terrain.IsSolid(x, y)) return (current, normal);
             double next = Math.Min(nextX, nextY);
             if (next > exit) break;
             if (Math.Abs(nextX - nextY) <= 1e-10)
             {
                 // Касание угла проверяет обе боковые клетки до диагонального перехода
-                if (terrain.IsSolid(x + sx, y) || terrain.IsSolid(x, y + sy)) return next;
+                bool sideX = terrain.IsSolid(x + sx, y), sideY = terrain.IsSolid(x, y + sy);
+                if (sideX || sideY)
+                    return (next, sideX && sideY ? Vector2.Normalize(new(-sx, -sy)) : sideX ? new(-sx, 0) : new(0, -sy));
                 x += sx; y += sy;
+                normal = Vector2.Normalize(new(-sx, -sy));
                 nextX = NextBoundary(x, sx, origin.X, dx);
                 nextY = NextBoundary(y, sy, origin.Y, dy);
             }
-            else if (nextX < nextY) { x += sx; nextX = NextBoundary(x, sx, origin.X, dx); }
-            else { y += sy; nextY = NextBoundary(y, sy, origin.Y, dy); }
+            else if (nextX < nextY) { x += sx; nextX = NextBoundary(x, sx, origin.X, dx); normal = new(-sx, 0); }
+            else { y += sy; nextY = NextBoundary(y, sy, origin.Y, dy); normal = new(0, -sy); }
             current = next;
         }
         return null;

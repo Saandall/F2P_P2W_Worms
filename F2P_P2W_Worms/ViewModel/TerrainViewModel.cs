@@ -30,6 +30,7 @@ public sealed class TerrainViewModel : IDisposable
     private bool releaseRequested;
     private string? weaponRequested;
     private double aimSpeed = 60;
+    internal Task TerrainRefresh { get; private set; } = Task.CompletedTask;
 
     public BindableReactiveProperty<TerrainFrame?> Frame { get; } = new(null);
     public BindableReactiveProperty<GameSnapshot?> Snapshot { get; } = new(null);
@@ -57,6 +58,7 @@ public sealed class TerrainViewModel : IDisposable
                     traces.Clear();
                     ShotTraces.Value = Array.Empty<RayShotOccurred>();
                     Frame.Value = frame;
+                    terrainChanged = false;
                     Snapshot.Value = session.GetSnapshot();
                     inputCharacterId = Snapshot.Value.ActiveCharacterId;
                 }
@@ -79,7 +81,7 @@ public sealed class TerrainViewModel : IDisposable
     internal bool HandleKeyForDebug(Key key, bool down, bool repeat)
     {
         if (key is not (Key.A or Key.D or Key.Left or Key.Right or Key.Up or Key.Down or Key.LeftShift or Key.RightShift or
-            Key.Space or Key.D1 or Key.NumPad1 or Key.Escape or Key.N)) return false;
+            Key.Space or Key.D1 or Key.NumPad1 or Key.D2 or Key.NumPad2 or Key.D3 or Key.NumPad3 or Key.Escape or Key.N)) return false;
         if (ignoredKeys.Contains(key))
         {
             if (!down) ignoredKeys.Remove(key);
@@ -95,10 +97,12 @@ public sealed class TerrainViewModel : IDisposable
             if (down && key == Key.N) endTurnRequested = true;
             if (key == Key.Space) { if (down) attackRequested = true; else releaseRequested = true; }
             if (down && key is Key.D1 or Key.NumPad1) weaponRequested = "pistol";
+            if (down && key is Key.D2 or Key.NumPad2) weaponRequested = "bazooka";
+            if (down && key is Key.D3 or Key.NumPad3) weaponRequested = "grenade";
             if (down && key == Key.Escape) weaponRequested = "";
         }
         // Выбор оружия и атака обрабатываются при нажатии, прицел изменяется на тиках
-        if (key is Key.Space or Key.D1 or Key.NumPad1 or Key.Escape) UpdateForDebug(0);
+        if (key is Key.Space or Key.D1 or Key.NumPad1 or Key.D2 or Key.NumPad2 or Key.D3 or Key.NumPad3 or Key.Escape) UpdateForDebug(0);
         return true;
     }
 
@@ -186,7 +190,39 @@ public sealed class TerrainViewModel : IDisposable
             Snapshot.Value = session.GetSnapshot();
         }
         finally { operations.Release(); }
+        if (terrainChanged && !disposed && TerrainRefresh.IsCompleted)
+        {
+            TerrainRefresh = RefreshTerrainAsync();
+            ObserveTerrainRefresh(TerrainRefresh);
+        }
     }
+
+    // Подготавливает изображение после игрового разрушения под общей блокировкой карты
+    private async Task RefreshTerrainAsync()
+    {
+        var token = lifetime.Token;
+        try
+        {
+            await operations.WaitAsync(token);
+            try
+            {
+                if (disposed || !terrainChanged || Frame.Value is not { } frame) return;
+                terrainChanged = false;
+                var updated = await Task.Run(() =>
+                {
+                    var timer = Stopwatch.StartNew();
+                    byte[] pixels = TerrainPixelBuffer.Create(frame.Terrain, frame.Map, frame.ShowDebugLayers);
+                    return frame with { Pixels = pixels, BufferDuration = timer.Elapsed };
+                }, token);
+                if (!disposed) Frame.Value = updated;
+            }
+            finally { operations.Release(); }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+
+    // Передаёт ошибку фонового обновления обработчику исключений интерфейса
+    private static async void ObserveTerrainRefresh(Task refresh) => await refresh;
 
     // Завершает разрушение и подготовку буфера до публикации отладочного кадра
     internal async Task DestroyCircleForDebugAsync(int x, int y, int radius = 30)
@@ -209,7 +245,11 @@ public sealed class TerrainViewModel : IDisposable
                     timer.Stop();
                     return frame with { Pixels = pixels, BufferDuration = timer.Elapsed };
                 }, token);
-                if (!disposed && updated is not null) Frame.Value = updated;
+                if (!disposed && updated is not null)
+                {
+                    Frame.Value = updated;
+                    terrainChanged = false;
+                }
             }
             finally { operations.Release(); }
         }

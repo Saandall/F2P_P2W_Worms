@@ -29,6 +29,8 @@ public sealed class GameSettings
             throw new InvalidDataException("Character.MaxStepUp должен быть от 0 до 64.");
         Check(Physics.Gravity, 0.01, 100000, "Physics.Gravity");
         Check(Physics.FixedTimeStep, 0.0001, 0.1, "Physics.FixedTimeStep");
+        if (!double.IsFinite(Physics.MaxProjectileLifetimeSeconds) || Physics.MaxProjectileLifetimeSeconds <= 0)
+            throw new InvalidDataException("Physics.MaxProjectileLifetimeSeconds должен быть конечным положительным числом.");
         Check(Spawn.ClearanceWidthFactor, 1, 1000, "Spawn.ClearanceWidthFactor");
         Check(Spawn.ClearanceHeightFactor, 1, 1000, "Spawn.ClearanceHeightFactor");
         Check(Damage.SafeFallHeight, 0, double.MaxValue, "Damage.SafeFallHeight");
@@ -68,6 +70,7 @@ public sealed class PhysicsSettings
 {
     public float Gravity { get; init; } = 850;
     public double FixedTimeStep { get; init; } = 0.0166666667;
+    public double MaxProjectileLifetimeSeconds { get; init; } = 30;
 }
 
 // Свободная область над персонажем и по сторонам при размещении

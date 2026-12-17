@@ -44,7 +44,11 @@ public sealed record CharacterSnapshot(
 public sealed record ProjectileSnapshot(
     int Id,
     Vector2 Position,
-    Vector2 Velocity);
+    Vector2 Velocity)
+{
+    public string WeaponId { get; init; } = "";
+    public int? DetonationSecondsRemaining { get; init; }
+}
 
 // Состояние матча без изменяемых игровых сущностей и пиксельной маски
 public sealed record GameSnapshot(
