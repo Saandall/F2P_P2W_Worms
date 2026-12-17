@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:rendering="clr-namespace:F2P_P2W_Worms.View.Rendering">
     <Grid>
-        <rendering:TerrainDebugSurface x:Name="Surface" Frame="{Binding Frame.Value}" Snapshot="{Binding Snapshot.Value}"
+        <rendering:TerrainDebugSurface x:Name="Surface" Frame="{Binding Frame.Value}" Snapshot="{Binding Snapshot.Value}" ShotTraces="{Binding ShotTraces.Value}"
                                       MouseLeftButtonDown="OnTerrainMouseLeftButtonDown"/>
         <TextBlock Text="{Binding Frame.Value.Terrain.Seed, StringFormat='Seed: {0}', FallbackValue=''}"
                    HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8" Padding="4,2"

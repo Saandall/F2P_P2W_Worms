@@ -1,0 +1,11 @@
+{
+  "Weapons": [
+    {
+      "Id": "pistol",
+      "Name": "Пистолет",
+      "FireMode": "StraightRaycast",
+      "Damage": 25,
+      "Range": 400
+    }
+  ]
+}

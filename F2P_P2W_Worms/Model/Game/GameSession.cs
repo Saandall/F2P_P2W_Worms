@@ -3,6 +3,7 @@ using System.Numerics;
 using F2P_P2W_Worms.Model.Contracts;
 using F2P_P2W_Worms.Model.Entities;
 using F2P_P2W_Worms.Model.Terrain;
+using F2P_P2W_Worms.Model.Weapons;
 
 namespace F2P_P2W_Worms.Model.Game;
 
@@ -12,6 +13,7 @@ public sealed class GameSession
     private readonly GameState state;
     private readonly TerrainMap terrain;
     private readonly GameSettings settings;
+    private readonly Dictionary<string, WeaponDefinition> weapons;
     private double accumulatedTime;
     private bool processingPhysicsStep;
     private readonly Action<Character, double> landingHandler;
@@ -27,10 +29,12 @@ public sealed class GameSession
     public event Action<GameEvent>? EventOccurred;
 
     // Сохраняет результат генерации и создаёт независимую физическую маску
-    private GameSession(TerrainModel generation, TerrainSettings terrainSettings, GameSettings gameSettings, Random random)
+    private GameSession(TerrainModel generation, TerrainSettings terrainSettings, GameSettings gameSettings,
+        Dictionary<string, WeaponDefinition> weapons, Random random)
     {
         Generation = generation;
         settings = gameSettings;
+        this.weapons = weapons;
         landingHandler = ApplyFallDamage;
         ShowDebugLayers = terrainSettings.ShowDebugLayers;
         terrain = new TerrainMap(generation.FilledMap!, generation.ContourMap!, terrainSettings.Grass);
@@ -41,14 +45,20 @@ public sealed class GameSession
     public static GameSession Create(TerrainSettings settings) => Create(settings, new GameSettings());
 
     // Создаёт карту и полный состав персонажей по типизированным настройкам
-    public static GameSession Create(TerrainSettings terrainSettings, GameSettings gameSettings)
+    public static GameSession Create(TerrainSettings terrainSettings, GameSettings gameSettings) =>
+        Create(terrainSettings, gameSettings, new WeaponsSettings());
+
+    // Создаёт мир с независимым каталогом типизированных настроек оружия
+    public static GameSession Create(TerrainSettings terrainSettings, GameSettings gameSettings, WeaponsSettings weaponsSettings)
     {
         ArgumentNullException.ThrowIfNull(terrainSettings);
         ArgumentNullException.ThrowIfNull(gameSettings);
+        ArgumentNullException.ThrowIfNull(weaponsSettings);
         gameSettings.Validate();
+        var catalog = weaponsSettings.CreateCatalog();
         var generation = new TerrainGenerator().Generate(terrainSettings, out var random);
         var timer = Stopwatch.StartNew();
-        try { return new GameSession(generation, terrainSettings, gameSettings, random); }
+        try { return new GameSession(generation, terrainSettings, gameSettings, catalog, random); }
         catch (Exception error)
         {
             TerrainGenerationLog.WriteFailure(error, timer.Elapsed, "Session", terrainSettings, generation);
@@ -69,7 +79,11 @@ public sealed class GameSession
             return ActionResult.Reject(ActionError.InvalidPhase);
         state.MoveDirection = direction;
         character.Velocity = new(direction * settings.Character.MoveSpeed, 0);
-        if (direction != 0) character.FacingRight = direction > 0;
+        if (direction != 0 && character.FacingRight != (direction > 0))
+        {
+            character.FacingRight = direction > 0;
+            character.AimAngleRadians = MathF.Atan2(MathF.Sin(character.AimAngleRadians), -MathF.Cos(character.AimAngleRadians));
+        }
         return ActionResult.Ok();
     }
 
@@ -94,23 +108,49 @@ public sealed class GameSession
     {
         if (!float.IsFinite(angleRadians)) return ActionResult.Reject(ActionError.InvalidArgument);
         if (state.ActiveCharacter is not { } character) return ActionResult.Reject(ActionError.CharacterUnavailable);
-        character.AimAngleRadians = angleRadians;
+        float angle = (float)Math.IEEERemainder(angleRadians, Math.Tau);
+        double x = Math.Cos(angle);
+        if ((character.FacingRight ? x : -x) < -1e-7) return ActionResult.Reject(ActionError.InvalidArgument);
+        character.AimAngleRadians = Math.Abs(x) < 1e-7 ? MathF.CopySign(MathF.PI / 2, angle) : angle;
         return ActionResult.Ok();
     }
 
-    // Выбирает оружие по его идентификатору
-    public ActionResult TrySelectWeapon(string weaponId) =>
-        ActionResult.Reject(string.IsNullOrWhiteSpace(weaponId) ? ActionError.InvalidArgument : ActionError.MatchNotRunning);
+    // Выбирает оружие по Id или убирает его при пустой строке
+    public ActionResult TrySelectWeapon(string weaponId)
+    {
+        if (weaponId is null || (weaponId.Length > 0 && string.IsNullOrWhiteSpace(weaponId)))
+            return ActionResult.Reject(ActionError.InvalidArgument);
+        if (state.ActiveCharacter is null) return ActionResult.Reject(ActionError.CharacterUnavailable);
+        if (weaponId.Length > 0 && !weapons.ContainsKey(weaponId)) return ActionResult.Reject(ActionError.ItemUnavailable);
+        state.SelectedWeaponId = weaponId;
+        return ActionResult.Ok();
+    }
 
     // Использует предмет по его идентификатору
     public ActionResult TryUseItem(int itemId) =>
         ActionResult.Reject(itemId < 0 ? ActionError.InvalidArgument : ActionError.MatchNotRunning);
 
-    // Обрабатывает нажатие кнопки атаки
-    public ActionResult TryAttackPressed() => ActionResult.Reject(ActionError.MatchNotRunning);
+    // Выполняет один мгновенный выстрел за ход и публикует его фактический отрезок
+    public ActionResult TryAttackPressed()
+    {
+        if (state.ActiveCharacter is not { } character) return ActionResult.Reject(ActionError.CharacterUnavailable);
+        if (state.HasAttackedThisTurn) return ActionResult.Reject(ActionError.AlreadyAttacked);
+        if (!weapons.TryGetValue(state.SelectedWeaponId, out var weapon)) return ActionResult.Reject(ActionError.ItemUnavailable);
+        if (character.Velocity.Y < 0 || !CharacterPhysics.HasSupport(terrain, character.Position, character.Size))
+            return ActionResult.Reject(ActionError.InvalidPhase);
+        var hit = HitscanAttack.Execute(terrain, state.Characters, character, weapon);
+        state.HasAttackedThisTurn = true;
+        state.MoveDirection = 0;
+        character.Velocity = new(0, character.Velocity.Y);
+        if (hit.CharacterId is { } id) ApplyDamage(id, weapon.Damage);
+        EventOccurred?.Invoke(new RayShotOccurred(character.Position + character.Size / 2, hit.End, weapon.Id));
+        EventOccurred?.Invoke(new ShotFired(character.Id, weapon.Id, 1, null));
+        return ActionResult.Ok();
+    }
 
     // Обрабатывает отпускание кнопки атаки
-    public ActionResult TryAttackReleased() => ActionResult.Reject(ActionError.MatchNotRunning);
+    public ActionResult TryAttackReleased() => state.ActiveCharacter is null
+        ? ActionResult.Reject(ActionError.CharacterUnavailable) : ActionResult.Ok();
 
     // Обновляет игровое состояние за указанный интервал времени
     public void Update(double deltaTimeSeconds)
@@ -208,13 +248,14 @@ public sealed class GameSession
             }
             if (next is not null) break;
         }
-        if (next?.Id == state.ActiveCharacterId) return;
+        if (next?.Id == state.ActiveCharacterId && !state.HasAttackedThisTurn) return;
 
         // Остановка ходьбы не изменяет скорости уже начавшегося прыжка или падения
         if (previous is { IsAlive: true } && previous.Velocity.Y >= 0 &&
             CharacterPhysics.HasSupport(terrain, previous.Position, previous.Size))
             previous.Velocity = new(0, previous.Velocity.Y);
         state.MoveDirection = 0;
+        state.HasAttackedThisTurn = false;
         state.ActiveCharacterId = next?.Id;
         if (next is not null) state.NextCharacterIndexes[next.PlayerId] = (selectedIndex + 1) % selectedCount;
         EventOccurred?.Invoke(new TurnChanged(next?.PlayerId ?? -1));

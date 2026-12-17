@@ -1,9 +1,11 @@
 using System.IO;
 using System.Diagnostics;
 using System.Text.Json;
+using System.Windows.Input;
 using F2P_P2W_Worms.Model.Contracts;
 using F2P_P2W_Worms.Model.Game;
 using F2P_P2W_Worms.Model.Terrain;
+using F2P_P2W_Worms.Model.Weapons;
 using F2P_P2W_Worms.View.Rendering;
 using R3;
 
@@ -20,9 +22,18 @@ public sealed class TerrainViewModel : IDisposable
     private int moveDirection;
     private bool jumpRequested;
     private bool endTurnRequested;
+    private readonly HashSet<Key> pressedKeys = [];
+    private readonly HashSet<Key> ignoredKeys = [];
+    private readonly List<(RayShotOccurred Shot, long Expires)> traces = [];
+    private int? inputCharacterId;
+    private bool attackRequested;
+    private bool releaseRequested;
+    private string? weaponRequested;
+    private double aimSpeed = 60;
 
     public BindableReactiveProperty<TerrainFrame?> Frame { get; } = new(null);
     public BindableReactiveProperty<GameSnapshot?> Snapshot { get; } = new(null);
+    public BindableReactiveProperty<IReadOnlyList<RayShotOccurred>> ShotTraces { get; } = new(Array.Empty<RayShotOccurred>());
     public ITerrainReadOnly? Terrain => disposed ? null : session?.Terrain;
 
     // Читает конфигурацию и вычисляет карту вне потока интерфейса
@@ -42,11 +53,12 @@ public sealed class TerrainViewModel : IDisposable
                     if (session is not null) session.EventOccurred -= OnGameEvent;
                     session = created;
                     session.EventOccurred += OnGameEvent;
-                    moveDirection = 0;
-                    jumpRequested = false;
-                    endTurnRequested = false;
+                    ResetInputForDebug();
+                    traces.Clear();
+                    ShotTraces.Value = Array.Empty<RayShotOccurred>();
                     Frame.Value = frame;
                     Snapshot.Value = session.GetSnapshot();
+                    inputCharacterId = Snapshot.Value.ActiveCharacterId;
                 }
             }
             finally { operations.Release(); }
@@ -63,18 +75,75 @@ public sealed class TerrainViewModel : IDisposable
     // Передаёт одиночный запрос отладочного завершения хода
     internal void EndTurnForDebug() => endTurnRequested = true;
 
+    // Обрабатывает состояния клавиш и одиночные команды без зависимости от автоповтора
+    internal bool HandleKeyForDebug(Key key, bool down, bool repeat)
+    {
+        if (key is not (Key.A or Key.D or Key.Left or Key.Right or Key.Up or Key.Down or Key.LeftShift or Key.RightShift or
+            Key.Space or Key.D1 or Key.NumPad1 or Key.Escape or Key.N)) return false;
+        if (ignoredKeys.Contains(key))
+        {
+            if (!down) ignoredKeys.Remove(key);
+            return true;
+        }
+        bool first = down ? pressedKeys.Add(key) : pressedKeys.Remove(key);
+        bool left = pressedKeys.Contains(Key.A) || pressedKeys.Contains(Key.Left);
+        bool right = pressedKeys.Contains(Key.D) || pressedKeys.Contains(Key.Right);
+        moveDirection = (right ? 1 : 0) - (left ? 1 : 0);
+        if (first && !repeat)
+        {
+            if (down && key is Key.LeftShift or Key.RightShift) jumpRequested = true;
+            if (down && key == Key.N) endTurnRequested = true;
+            if (key == Key.Space) { if (down) attackRequested = true; else releaseRequested = true; }
+            if (down && key is Key.D1 or Key.NumPad1) weaponRequested = "pistol";
+            if (down && key == Key.Escape) weaponRequested = "";
+        }
+        // Выбор оружия и атака обрабатываются при нажатии, прицел изменяется на тиках
+        if (key is Key.Space or Key.D1 or Key.NumPad1 or Key.Escape) UpdateForDebug(0);
+        return true;
+    }
+
+    // Блокирует прежние удерживаемые клавиши до их отпускания при смене персонажа
+    internal void SynchronizeInputForDebug()
+    {
+        int? current = Snapshot.Value?.ActiveCharacterId;
+        if (current == inputCharacterId) return;
+        inputCharacterId = current;
+        SuppressInput();
+    }
+
+    // Сохраняет блокировку удержанных клавиш и очищает команды предыдущего хода
+    private void SuppressInput()
+    {
+        ignoredKeys.UnionWith(pressedKeys);
+        pressedKeys.Clear();
+        ClearCommands();
+    }
+
     // Сбрасывает удерживаемые команды при потере фокуса
     internal void ResetInputForDebug()
+    {
+        pressedKeys.Clear();
+        ignoredKeys.Clear();
+        ClearCommands();
+    }
+
+    // Сбрасывает числовой ввод и одиночные запросы
+    private void ClearCommands()
     {
         moveDirection = 0;
         jumpRequested = false;
         endTurnRequested = false;
+        attackRequested = false;
+        releaseRequested = false;
+        weaponRequested = null;
     }
 
     // Последовательно обновляет физику и публикует снимок без пересоздания земли
     internal void UpdateForDebug(double elapsedSeconds)
     {
-        if (disposed || !operations.Wait(0)) return;
+        if (disposed) return;
+        UpdateTraces();
+        if (!operations.Wait(0)) return;
         try
         {
             if (session is null) return;
@@ -84,11 +153,35 @@ public sealed class TerrainViewModel : IDisposable
                 session.DebugEndTurn();
             }
             session.TrySetMoveDirection(moveDirection);
+            if (weaponRequested is { } weapon)
+            {
+                weaponRequested = null;
+                session.TrySelectWeapon(weapon);
+            }
+            int aimDirection = (pressedKeys.Contains(Key.Up) ? 1 : 0) - (pressedKeys.Contains(Key.Down) ? 1 : 0);
+            if (aimDirection != 0 && double.IsFinite(elapsedSeconds) && elapsedSeconds > 0 &&
+                session.GetSnapshot() is { } current && current.Characters.FirstOrDefault(c => c.Id == current.ActiveCharacterId) is { } body)
+            {
+                double elevation = Math.Atan2(-Math.Sin(body.AimAngleRadians), Math.Abs(Math.Cos(body.AimAngleRadians)));
+                elevation = Math.Clamp(elevation + aimDirection * aimSpeed * (Math.Min(elapsedSeconds, .25) * Math.PI / 180), -Math.PI / 2, Math.PI / 2);
+                session.TrySetAim((float)Math.Atan2(-Math.Sin(elevation), (body.FacingRight ? 1 : -1) * Math.Cos(elevation)));
+            }
             if (jumpRequested)
             {
                 jumpRequested = false;
                 session.TryJump();
             }
+            if (attackRequested)
+            {
+                attackRequested = false;
+                if (session.TryAttackPressed().Success)
+                {
+                    foreach (var key in pressedKeys.Where(key => key is Key.A or Key.D or Key.Left or Key.Right).ToArray())
+                    { ignoredKeys.Add(key); pressedKeys.Remove(key); }
+                    moveDirection = 0;
+                }
+            }
+            if (releaseRequested) { releaseRequested = false; session.TryAttackReleased(); }
             session.Update(elapsedSeconds);
             Snapshot.Value = session.GetSnapshot();
         }
@@ -123,11 +216,24 @@ public sealed class TerrainViewModel : IDisposable
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
-    // Отмечает изменение земли для подготовки следующего кадра
+    // Принимает события земли, передачи хода и временных трассеров
     private void OnGameEvent(GameEvent gameEvent)
     {
         if (gameEvent is TerrainChanged) terrainChanged = true;
-        if (gameEvent is TurnChanged) ResetInputForDebug();
+        if (gameEvent is TurnChanged) SuppressInput();
+        if (gameEvent is RayShotOccurred shot)
+        {
+            traces.Add((shot, Stopwatch.GetTimestamp() + (long)(Stopwatch.Frequency * .1)));
+            UpdateTraces();
+        }
+    }
+
+    // Удаляет истёкшие трассеры по реальному времени без ожидания в UI-потоке
+    private void UpdateTraces()
+    {
+        int removed = traces.RemoveAll(trace => trace.Expires <= Stopwatch.GetTimestamp());
+        if (removed > 0 || traces.Count != ShotTraces.Value.Count)
+            ShotTraces.Value = Array.AsReadOnly(traces.Select(trace => trace.Shot).ToArray());
     }
 
     // Загружает настройки и создаёт сессию и изображение в рабочем потоке
@@ -135,6 +241,7 @@ public sealed class TerrainViewModel : IDisposable
     {
         TerrainSettings settings;
         GameSettings gameSettings;
+        WeaponsSettings weaponsSettings;
         var loadTimer = Stopwatch.StartNew();
         try
         {
@@ -145,6 +252,10 @@ public sealed class TerrainViewModel : IDisposable
             string gameJson = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "game.settings.json"), token);
             gameSettings = JsonSerializer.Deserialize<GameSettings>(gameJson)
                 ?? throw new InvalidDataException("Конфигурация игры пуста.");
+            string weaponJson = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "weapons.settings.json"), token);
+            weaponsSettings = WeaponsSettings.FromJson(weaponJson);
+            gameSettings.Validate();
+            aimSpeed = gameSettings.Aiming.SpeedDegreesPerSecond;
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
@@ -153,7 +264,7 @@ public sealed class TerrainViewModel : IDisposable
         }
         return await Task.Run(() =>
         {
-            var created = GameSession.Create(settings, gameSettings);
+            var created = GameSession.Create(settings, gameSettings, weaponsSettings);
             var terrain = created.Generation;
             var timer = Stopwatch.StartNew();
             try
@@ -181,6 +292,8 @@ public sealed class TerrainViewModel : IDisposable
         session = null;
         Frame.Dispose();
         Snapshot.Dispose();
+        traces.Clear();
+        ShotTraces.Dispose();
         lifetime.Dispose();
     }
 }

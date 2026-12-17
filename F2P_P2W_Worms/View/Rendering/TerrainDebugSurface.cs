@@ -19,6 +19,17 @@ public sealed class TerrainDebugSurface : FrameworkElement
     private static readonly Brush SecondTeamBrush = FrozenBrush("#6DAFE0");
     private static readonly Typeface HealthTypeface = new("Segoe UI");
     private static readonly Pen FacingPen = FrozenPen(Brushes.White, 2);
+    private static readonly Pen ShotPen = FrozenPen(Brushes.White, 1);
+
+    public static readonly DependencyProperty ShotTracesProperty = DependencyProperty.Register(
+        nameof(ShotTraces), typeof(IReadOnlyList<RayShotOccurred>), typeof(TerrainDebugSurface),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public IReadOnlyList<RayShotOccurred>? ShotTraces
+    {
+        get => (IReadOnlyList<RayShotOccurred>?)GetValue(ShotTracesProperty);
+        set => SetValue(ShotTracesProperty, value);
+    }
 
     public static readonly DependencyProperty SnapshotProperty = DependencyProperty.Register(
         nameof(Snapshot), typeof(GameSnapshot), typeof(TerrainDebugSurface),
@@ -84,6 +95,22 @@ public sealed class TerrainDebugSurface : FrameworkElement
             dc.Pop();
         }
         DrawCharacters(dc, bounds, pixelWidth, pixelHeight);
+        DrawWeapons(dc, bounds, pixelWidth, pixelHeight);
+    }
+
+    // Рисует точку прицела и временные отрезки выстрелов в мировых координатах
+    private void DrawWeapons(DrawingContext dc, Rect bounds, double pixelWidth, double pixelHeight)
+    {
+        Point Screen(System.Numerics.Vector2 point) => new(bounds.X + point.X * pixelWidth, bounds.Y + point.Y * pixelHeight);
+        if (Snapshot is { SelectedWeaponId.Length: > 0 } snapshot &&
+            snapshot.Characters.FirstOrDefault(c => c.Id == snapshot.ActiveCharacterId && c.IsAlive) is { } character)
+        {
+            var origin = character.Position + character.Size / 2;
+            var target = origin + new System.Numerics.Vector2(MathF.Cos(character.AimAngleRadians), MathF.Sin(character.AimAngleRadians)) * 30;
+            dc.DrawEllipse(Brushes.White, null, Screen(target), 2, 2);
+        }
+        if (ShotTraces is not { } traces) return;
+        foreach (var shot in traces) dc.DrawLine(ShotPen, Screen(shot.Origin), Screen(shot.End));
     }
 
     // Рисует живые хитбоксы команд и текущее здоровье над ними

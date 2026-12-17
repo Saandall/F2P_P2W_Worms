@@ -10,11 +10,12 @@ public sealed class GameSettings
     public PhysicsSettings Physics { get; init; } = new();
     public SpawnSettings Spawn { get; init; } = new();
     public DamageSettings Damage { get; init; } = new();
+    public AimingSettings Aiming { get; init; } = new();
 
     // Проверяет численные пределы до создания карты и персонажей
     internal void Validate()
     {
-        if (Match is null || Character is null || Physics is null || Spawn is null || Damage is null)
+        if (Match is null || Character is null || Physics is null || Spawn is null || Damage is null || Aiming is null)
             throw new InvalidDataException("Не заданы разделы настроек игры.");
         if (Match.CharactersPerPlayer is < 1 or > 1000)
             throw new InvalidDataException("Match.CharactersPerPlayer должен быть от 1 до 1000.");
@@ -32,6 +33,8 @@ public sealed class GameSettings
         Check(Spawn.ClearanceHeightFactor, 1, 1000, "Spawn.ClearanceHeightFactor");
         Check(Damage.SafeFallHeight, 0, double.MaxValue, "Damage.SafeFallHeight");
         Check(Damage.FallDamagePerPixel, 0, double.MaxValue, "Damage.FallDamagePerPixel");
+        if (!double.IsFinite(Aiming.SpeedDegreesPerSecond) || Aiming.SpeedDegreesPerSecond <= 0)
+            throw new InvalidDataException("Aiming.SpeedDegreesPerSecond должен быть конечным положительным числом.");
     }
 
     // Ограничивает конечное число указанным включительным диапазоном
@@ -80,4 +83,10 @@ public sealed class DamageSettings
     public bool FallDamageEnabled { get; init; } = true;
     public double SafeFallHeight { get; init; } = 60;
     public double FallDamagePerPixel { get; init; } = 0.1;
+}
+
+// Задаёт скорость удерживаемого прицеливания в градусах в секунду
+public sealed class AimingSettings
+{
+    public double SpeedDegreesPerSecond { get; init; } = 60;
 }

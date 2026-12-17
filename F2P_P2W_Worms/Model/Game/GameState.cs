@@ -10,6 +10,8 @@ internal sealed class GameState
     internal List<Character> Characters { get; }
     internal int? ActiveCharacterId { get; set; }
     internal int MoveDirection { get; set; }
+    internal string SelectedWeaponId { get; set; } = "";
+    internal bool HasAttackedThisTurn { get; set; }
     internal int[] NextCharacterIndexes { get; } = [1, 0];
     internal Character? ActiveCharacter => Characters.Find(character => character.Id == ActiveCharacterId && character.IsAlive);
 
@@ -25,11 +27,11 @@ internal sealed class GameState
         MatchPhase.TurnActive,
         ActiveCharacter?.PlayerId ?? -1,
         0,
-        string.Empty,
+        SelectedWeaponId,
         WeaponFireMode.StraightRaycast,
         false,
         0,
-        false,
+        HasAttackedThisTurn,
         Array.AsReadOnly(Characters.Select(character => character.GetSnapshot()).ToArray()),
         projectiles,
         MatchOutcome.InProgress,

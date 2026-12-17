@@ -11,6 +11,7 @@
   },
   "Physics": { "Gravity": 850, "FixedTimeStep": 0.0166666667 },
   "Spawn": { "ClearanceWidthFactor": 4.0, "ClearanceHeightFactor": 2.0 },
+  "Aiming": { "SpeedDegreesPerSecond": 60 },
   "Damage": {
     "FallDamageEnabled": true,
     "SafeFallHeight": 60,
