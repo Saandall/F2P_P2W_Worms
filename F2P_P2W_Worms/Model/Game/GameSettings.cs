@@ -19,6 +19,9 @@ public sealed class GameSettings
             throw new InvalidDataException("Не заданы разделы настроек игры.");
         if (Match.CharactersPerPlayer is < 1 or > 1000)
             throw new InvalidDataException("Match.CharactersPerPlayer должен быть от 1 до 1000.");
+        if (!float.IsFinite(Match.TurnDurationSeconds) || Match.TurnDurationSeconds <= 0)
+            throw new InvalidDataException("Match.TurnDurationSeconds должен быть конечным положительным числом.");
+        Check(Match.SettleDurationSeconds, 0, double.MaxValue, "Match.SettleDurationSeconds");
         Check(Character.Width, 0.01, 100000, "Character.Width");
         Check(Character.Height, 0.01, 100000, "Character.Height");
         if (Character.MaxHealth < 1) throw new InvalidDataException("Character.MaxHealth должен быть положительным.");
@@ -51,6 +54,8 @@ public sealed class GameSettings
 public sealed class MatchSettings
 {
     public int CharactersPerPlayer { get; init; } = 1;
+    public float TurnDurationSeconds { get; init; } = 60;
+    public double SettleDurationSeconds { get; init; } = .25;
 }
 
 // Размер хитбокса, здоровье, скорости движения и допустимая ступенька

@@ -1,5 +1,5 @@
 {
-  "Match": { "CharactersPerPlayer": 1 },
+  "Match": { "CharactersPerPlayer": 1, "TurnDurationSeconds": 60, "SettleDurationSeconds": 0.25 },
   "Character": {
     "Width": 18,
     "Height": 26,

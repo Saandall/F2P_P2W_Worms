@@ -6,6 +6,11 @@ namespace F2P_P2W_Worms.Model.Game;
 // Хранит внутреннее состояние матча и формирует снимки
 internal sealed class GameState
 {
+    internal MatchPhase Phase { get; set; } = MatchPhase.NotStarted;
+    internal double TurnSecondsRemaining { get; set; }
+    internal bool EndTurnRequested { get; set; }
+    internal double StableDuration { get; set; }
+    internal bool WorldChanged { get; set; }
     internal List<Projectile> Projectiles { get; } = [];
     internal int NextProjectileId { get; set; }
     internal bool IsShotCharging { get; set; }
@@ -29,9 +34,9 @@ internal sealed class GameState
 
     // Возвращает снимок без изменяемых игровых сущностей
     internal GameSnapshot GetSnapshot() => new(
-        Projectiles.Count > 0 ? MatchPhase.ProjectileFlying : MatchPhase.TurnActive,
+        Phase,
         ActiveCharacter?.PlayerId ?? -1,
-        0,
+        (float)TurnSecondsRemaining,
         SelectedWeaponId,
         SelectedWeaponFireMode,
         IsShotCharging,

@@ -97,6 +97,17 @@ public sealed class TerrainDebugSurface : FrameworkElement
         DrawCharacters(dc, bounds, pixelWidth, pixelHeight);
         DrawWeapons(dc, bounds, pixelWidth, pixelHeight);
         DrawProjectiles(dc, bounds, pixelWidth, pixelHeight);
+        DrawTurnTimer(dc);
+    }
+
+    // Показывает оставшееся активное время целыми секундами без ограничения числа разрядов
+    private void DrawTurnTimer(DrawingContext dc)
+    {
+        if (Snapshot is not { Phase: MatchPhase.TurnActive, ActiveCharacterId: not null } snapshot) return;
+        string seconds = Math.Ceiling(snapshot.TurnSecondsRemaining).ToString("0", CultureInfo.InvariantCulture);
+        var text = new FormattedText(seconds, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
+            HealthTypeface, 18, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        dc.DrawText(text, new Point(Math.Max(0, ActualWidth - text.Width - 8), 8));
     }
 
     // Рисует снаряды, целый отсчёт детонации и полоску текущего заряда

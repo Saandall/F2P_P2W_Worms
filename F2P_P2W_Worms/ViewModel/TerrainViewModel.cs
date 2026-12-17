@@ -154,7 +154,7 @@ public sealed class TerrainViewModel : IDisposable
             if (endTurnRequested)
             {
                 endTurnRequested = false;
-                session.DebugEndTurn();
+                session.TryEndTurn();
             }
             session.TrySetMoveDirection(moveDirection);
             if (weaponRequested is { } weapon)
@@ -178,12 +178,7 @@ public sealed class TerrainViewModel : IDisposable
             if (attackRequested)
             {
                 attackRequested = false;
-                if (session.TryAttackPressed().Success)
-                {
-                    foreach (var key in pressedKeys.Where(key => key is Key.A or Key.D or Key.Left or Key.Right).ToArray())
-                    { ignoredKeys.Add(key); pressedKeys.Remove(key); }
-                    moveDirection = 0;
-                }
+                session.TryAttackPressed();
             }
             if (releaseRequested) { releaseRequested = false; session.TryAttackReleased(); }
             session.Update(elapsedSeconds);

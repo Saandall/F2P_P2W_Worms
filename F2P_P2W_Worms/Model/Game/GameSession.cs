@@ -14,8 +14,8 @@ public sealed class GameSession
     private readonly TerrainMap terrain;
     private readonly GameSettings settings;
     private readonly Dictionary<string, WeaponDefinition> weapons;
+    private readonly TurnController turns;
     private double accumulatedTime;
-    private bool processingPhysicsStep;
     private readonly Action<Character, double> landingHandler;
     private const double MaxUpdateDuration = 0.25;
 
@@ -27,8 +27,7 @@ public sealed class GameSession
     public bool ShowDebugLayers { get; }
 
     public event Action<GameEvent>? EventOccurred;
-    private ActionError? BusyError => state.IsShotCharging ? ActionError.ChargingInProgress :
-        state.Projectiles.Count > 0 ? ActionError.InvalidPhase : null;
+    private ActionError? ControlError => state.Phase != MatchPhase.TurnActive || state.EndTurnRequested ? ActionError.InvalidPhase : null;
 
     // Сохраняет результат генерации и создаёт независимую физическую маску
     private GameSession(TerrainModel generation, TerrainSettings terrainSettings, GameSettings gameSettings,
@@ -41,6 +40,9 @@ public sealed class GameSession
         ShowDebugLayers = terrainSettings.ShowDebugLayers;
         terrain = new TerrainMap(generation.FilledMap!, generation.ContourMap!, terrainSettings.Grass);
         state = new GameState(CharacterSpawner.Spawn(terrain, settings, random));
+        turns = new TurnController(state, settings.Match);
+        turns.BeginTurn();
+        EventOccurred?.Invoke(new TurnChanged(state.ActiveCharacter!.PlayerId));
     }
 
     // Создаёт новую сессию из типизированных настроек с заготовками и журналом
@@ -77,11 +79,13 @@ public sealed class GameSession
         if (direction is < -1 or > 1) return ActionResult.Reject(ActionError.InvalidArgument);
         var character = state.ActiveCharacter;
         if (character is null) return ActionResult.Reject(ActionError.CharacterUnavailable);
-        if (BusyError is { } busy) return ActionResult.Reject(busy);
+        if (ControlError is { } busy) return ActionResult.Reject(busy);
         if (character.Velocity.Y < 0 || !CharacterPhysics.HasSupport(terrain, character.Position, character.Size))
             return ActionResult.Reject(ActionError.InvalidPhase);
         state.MoveDirection = direction;
+        var oldVelocity = character.Velocity;
         character.Velocity = new(direction * settings.Character.MoveSpeed, 0);
+        if (character.Velocity != oldVelocity) turns.NotifyWorldChanged();
         if (direction != 0 && character.FacingRight != (direction > 0))
         {
             character.FacingRight = direction > 0;
@@ -95,7 +99,8 @@ public sealed class GameSession
     {
         var character = state.ActiveCharacter;
         if (character is null) return ActionResult.Reject(ActionError.CharacterUnavailable);
-        if (BusyError is { } busy) return ActionResult.Reject(busy);
+        if (ControlError is { } busy) return ActionResult.Reject(busy);
+        if (state.IsShotCharging) return ActionResult.Reject(ActionError.ChargingInProgress);
         if (character.Velocity.Y < 0 || !CharacterPhysics.HasSupport(terrain, character.Position, character.Size))
             return ActionResult.Reject(ActionError.InvalidPhase);
         state.MoveDirection = 0;
@@ -104,6 +109,7 @@ public sealed class GameSession
         character.IsGrounded = false;
         character.FallStartY = character.Position.Y;
         character.LastStepColumn = null;
+        turns.NotifyWorldChanged();
         return ActionResult.Ok();
     }
 
@@ -112,7 +118,7 @@ public sealed class GameSession
     {
         if (!float.IsFinite(angleRadians)) return ActionResult.Reject(ActionError.InvalidArgument);
         if (state.ActiveCharacter is not { } character) return ActionResult.Reject(ActionError.CharacterUnavailable);
-        if (BusyError is { } busy) return ActionResult.Reject(busy);
+        if (ControlError is { } busy) return ActionResult.Reject(busy);
         float angle = (float)Math.IEEERemainder(angleRadians, Math.Tau);
         double x = Math.Cos(angle);
         if ((character.FacingRight ? x : -x) < -1e-7) return ActionResult.Reject(ActionError.InvalidArgument);
@@ -126,7 +132,8 @@ public sealed class GameSession
         if (weaponId is null || (weaponId.Length > 0 && string.IsNullOrWhiteSpace(weaponId)))
             return ActionResult.Reject(ActionError.InvalidArgument);
         if (state.ActiveCharacter is null) return ActionResult.Reject(ActionError.CharacterUnavailable);
-        if (BusyError is { } busy) return ActionResult.Reject(busy);
+        if (ControlError is { } busy) return ActionResult.Reject(busy);
+        if (state.IsShotCharging) return ActionResult.Reject(ActionError.ChargingInProgress);
         if (weaponId.Length > 0 && !weapons.ContainsKey(weaponId)) return ActionResult.Reject(ActionError.ItemUnavailable);
         state.SelectedWeaponId = weaponId;
         state.SelectedWeaponFireMode = weaponId.Length == 0 ? WeaponFireMode.StraightRaycast : weapons[weaponId].FireMode!.Value;
@@ -141,7 +148,8 @@ public sealed class GameSession
     public ActionResult TryAttackPressed()
     {
         if (state.ActiveCharacter is not { } character) return ActionResult.Reject(ActionError.CharacterUnavailable);
-        if (BusyError is { } busy) return ActionResult.Reject(busy);
+        if (ControlError is { } busy) return ActionResult.Reject(busy);
+        if (state.IsShotCharging) return ActionResult.Reject(ActionError.ChargingInProgress);
         if (state.HasAttackedThisTurn) return ActionResult.Reject(ActionError.AlreadyAttacked);
         if (!weapons.TryGetValue(state.SelectedWeaponId, out var weapon)) return ActionResult.Reject(ActionError.ItemUnavailable);
         if (character.Velocity.Y < 0 || !CharacterPhysics.HasSupport(terrain, character.Position, character.Size))
@@ -151,14 +159,13 @@ public sealed class GameSession
             state.IsShotCharging = true;
             state.ChargeElapsed = 0;
             state.ShotCharge01 = 0;
-            state.MoveDirection = 0;
-            character.Velocity = Vector2.Zero;
+            turns.NotifyWorldChanged();
             return ActionResult.Ok();
         }
         var hit = HitscanAttack.Execute(terrain, state.Characters, character, weapon);
         state.HasAttackedThisTurn = true;
-        state.MoveDirection = 0;
-        character.Velocity = new(0, character.Velocity.Y);
+        turns.NotifyWorldChanged();
+        RequestEndTurn();
         if (hit.CharacterId is { } id) ApplyDamage(id, weapon.Damage);
         EventOccurred?.Invoke(new RayShotOccurred(character.Position + character.Size / 2, hit.End, weapon.Id));
         EventOccurred?.Invoke(new ShotFired(character.Id, weapon.Id, 1, null));
@@ -184,10 +191,10 @@ public sealed class GameSession
     private ActionResult ReleaseProjectile()
     {
         var character = state.ActiveCharacter;
-        if (character is null || character.Velocity.Y < 0 || !CharacterPhysics.HasSupport(terrain, character.Position, character.Size))
+        if (character is null)
         {
             CancelCharge();
-            return ActionResult.Reject(character is null ? ActionError.CharacterUnavailable : ActionError.InvalidPhase);
+            return ActionResult.Reject(ActionError.CharacterUnavailable);
         }
         var weapon = weapons[state.SelectedWeaponId];
         float power = state.ShotCharge01;
@@ -197,16 +204,17 @@ public sealed class GameSession
         state.Projectiles.Add(new Projectile(state.NextProjectileId++, character.Id, weapon, character.Position + character.Size / 2, direction * speed));
         CancelCharge();
         state.HasAttackedThisTurn = true;
+        turns.NotifyWorldChanged();
+        RequestEndTurn();
         EventOccurred?.Invoke(new ShotFired(character.Id, weapon.Id, power, speed));
         return ActionResult.Ok();
     }
 
-    // Продвигает заряд только по игровому времени при сохранённой опоре
+    // Продвигает заряд живого персонажа на доступную часть активного времени
     private void UpdateCharge(double dt)
     {
         if (!state.IsShotCharging) return;
-        if (state.ActiveCharacter is not { } character || character.Velocity.Y < 0 ||
-            !CharacterPhysics.HasSupport(terrain, character.Position, character.Size)) { CancelCharge(); return; }
+        if (state.ActiveCharacter is null) { CancelCharge(); return; }
         double duration = weapons[state.SelectedWeaponId].ChargeDuration!.Value;
         state.ChargeElapsed = Math.Min(duration, state.ChargeElapsed + dt);
         state.ShotCharge01 = (float)(state.ChargeElapsed / duration);
@@ -214,12 +222,14 @@ public sealed class GameSession
     }
 
     // Обновляет снаряды и передаёт результаты столкновений общему механизму взрыва
-    private void UpdateProjectiles(double dt)
+    private void UpdateProjectiles(double dt, int? firstNewId, double newProjectileTime)
     {
         for (int i = state.Projectiles.Count - 1; i >= 0; i--)
         {
             var projectile = state.Projectiles[i];
-            var result = BallisticPhysics.Step(projectile, terrain, state.Characters, settings.Physics, dt);
+            double elapsed = firstNewId is { } first && projectile.Id >= first ? newProjectileTime : dt;
+            if (elapsed <= 0) continue;
+            var result = BallisticPhysics.Step(projectile, terrain, state.Characters, settings.Physics, elapsed);
             if (result == ProjectileStepResult.Flying) continue;
             state.Projectiles.RemoveAt(i);
             if (result == ProjectileStepResult.Explode) Explode(projectile.Position, projectile.Weapon.ExplosionRadius!.Value);
@@ -234,6 +244,7 @@ public sealed class GameSession
             area = terrain.DestroyCircle((int)Math.Round(center.X, MidpointRounding.AwayFromZero),
                 (int)Math.Round(center.Y, MidpointRounding.AwayFromZero), (int)Math.Round(radius, MidpointRounding.AwayFromZero));
         EventOccurred?.Invoke(new ExplosionOccurred(center, radius));
+        turns.NotifyWorldChanged();
         if (area is { } changed) EventOccurred?.Invoke(new TerrainChanged(changed));
     }
 
@@ -247,22 +258,30 @@ public sealed class GameSession
         while (accumulatedTime + step * 1e-9 >= step)
         {
             accumulatedTime = Math.Max(0, accumulatedTime - step);
-            processingPhysicsStep = true;
-            try
+            turns.BeginStep();
+            int firstNewId = state.NextProjectileId;
+            double activeTime = turns.ActiveTime(step);
+            if (state.IsShotCharging)
+                activeTime = Math.Min(activeTime, Math.Max(0, weapons[state.SelectedWeaponId].ChargeDuration!.Value - state.ChargeElapsed));
+            turns.UpdateTurn(activeTime);
+            UpdateCharge(activeTime);
+            if (state.Phase == MatchPhase.TurnActive && state.TurnSecondsRemaining <= 0)
             {
-                foreach (var character in state.Characters)
-                {
-                    if (!character.IsAlive) continue;
-                    CharacterPhysics.Step(character, terrain, settings, state.MoveDirection, character.Id == state.ActiveCharacterId, step, landingHandler);
-                    if (character.IsAlive && character.Position.Y + character.Size.Y >= terrain.Height)
-                        ApplyDamage(character, character.Health);
-                }
-                UpdateProjectiles(step);
-                UpdateCharge(step);
+                if (state.IsShotCharging) ReleaseProjectile();
+                RequestEndTurn();
             }
-            finally { processingPhysicsStep = false; }
-            // Очередь выбирается после обновления всего состава за фиксированный шаг
-            if (state.ActiveCharacterId is not null && state.ActiveCharacter is null) AdvanceTurn();
+            foreach (var character in state.Characters)
+            {
+                if (!character.IsAlive) continue;
+                CharacterPhysics.Step(character, terrain, settings, state.MoveDirection,
+                    state.Phase == MatchPhase.TurnActive && character.Id == state.ActiveCharacterId, step, landingHandler);
+                if (character.IsAlive && character.Position.Y + character.Size.Y >= terrain.Height)
+                    ApplyDamage(character, character.Health);
+            }
+            UpdateProjectiles(step, state.NextProjectileId != firstNewId ? firstNewId : null, Math.Max(0, step - activeTime));
+            if (state.ActiveCharacterId is not null && state.ActiveCharacter is null) RequestEndTurn();
+            // Передача выполняется один раз после физики, воздействий и проверки покоя
+            if (turns.UpdateResolution(step, terrain)) AdvanceTurn();
         }
     }
 
@@ -280,8 +299,8 @@ public sealed class GameSession
         int oldHp = character.Health;
         character.Health = damage >= oldHp ? 0 : oldHp - damage;
         if (!character.IsAlive) KillCharacter(character);
+        turns.NotifyWorldChanged();
         EventOccurred?.Invoke(new HealthChanged(character.Id, oldHp, character.Health));
-        if (!character.IsAlive && character.Id == state.ActiveCharacterId && !processingPhysicsStep) AdvanceTurn();
     }
 
     // Завершает физическое состояние погибшего персонажа без удаления из состава
@@ -293,7 +312,7 @@ public sealed class GameSession
         character.FallStartY = null;
         character.LastStepColumn = null;
         if (character.Id == state.ActiveCharacterId) state.MoveDirection = 0;
-        if (character.Id == state.ActiveCharacterId) CancelCharge();
+        if (character.Id == state.ActiveCharacterId) { CancelCharge(); RequestEndTurn(); }
     }
 
     // Переводит превышение безопасной высоты в целые HP с округлением половин вверх
@@ -309,13 +328,30 @@ public sealed class GameSession
     // Наносит урон непосредственно при приземлении через общий механизм здоровья
     private void ApplyFallDamage(Character character, double fallHeight) => ApplyDamage(character, CalculateFallDamage(fallHeight));
 
-    // Завершает текущий отладочный ход и передаёт управление по очереди команд
-    public void DebugEndTurn() => AdvanceTurn();
+    // Запрашивает окончание активного хода с ожиданием физических последствий
+    public ActionResult TryEndTurn()
+    {
+        if (state.ActiveCharacter is null) return ActionResult.Reject(ActionError.CharacterUnavailable);
+        if (ControlError is { } busy) return ActionResult.Reject(busy);
+        if (state.IsShotCharging) return ActionResult.Reject(ActionError.ChargingInProgress);
+        RequestEndTurn();
+        return ActionResult.Ok();
+    }
+
+    // Передаёт совместимый отладочный запрос общему механизму завершения
+    public void DebugEndTurn() => TryEndTurn();
+
+    // Завершает активное управление, сохраняя скорость прыжка и падения
+    private void RequestEndTurn()
+    {
+        if (!turns.RequestEndTurn()) return;
+        if (state.ActiveCharacter is { IsGrounded: true, FallStartY: null } character && character.Velocity.Y >= 0 &&
+            CharacterPhysics.HasSupport(terrain, character.Position, character.Size)) character.Velocity = new(0, character.Velocity.Y);
+    }
 
     // Выбирает следующую живую команду и продолжает её собственную очередь персонажей
     private void AdvanceTurn()
     {
-        if (state.IsShotCharging || state.Projectiles.Count > 0) return;
         var previous = state.Characters.Find(character => character.Id == state.ActiveCharacterId);
         int firstPlayer = previous is null ? 0 : 1 - previous.PlayerId;
         Character? next = null;
@@ -337,17 +373,21 @@ public sealed class GameSession
             }
             if (next is not null) break;
         }
-        if (next?.Id == state.ActiveCharacterId && !state.HasAttackedThisTurn) return;
+        if (next is null)
+        {
+            state.ActiveCharacterId = null;
+            turns.StopEmptyWorld();
+            return;
+        }
 
         // Остановка ходьбы не изменяет скорости уже начавшегося прыжка или падения
         if (previous is { IsAlive: true } && previous.Velocity.Y >= 0 &&
             CharacterPhysics.HasSupport(terrain, previous.Position, previous.Size))
             previous.Velocity = new(0, previous.Velocity.Y);
-        state.MoveDirection = 0;
-        state.HasAttackedThisTurn = false;
-        state.ActiveCharacterId = next?.Id;
-        if (next is not null) state.NextCharacterIndexes[next.PlayerId] = (selectedIndex + 1) % selectedCount;
-        EventOccurred?.Invoke(new TurnChanged(next?.PlayerId ?? -1));
+        state.ActiveCharacterId = next.Id;
+        state.NextCharacterIndexes[next.PlayerId] = (selectedIndex + 1) % selectedCount;
+        turns.BeginTurn();
+        EventOccurred?.Invoke(new TurnChanged(next.PlayerId));
     }
 
     // Удаляет круг земли и сообщает область фактических изменений
@@ -355,7 +395,10 @@ public sealed class GameSession
     {
         if (radius < 0) return ActionResult.Reject(ActionError.InvalidArgument);
         if (terrain.DestroyCircle(centerX, centerY, radius) is { } area)
+        {
+            turns.NotifyWorldChanged();
             EventOccurred?.Invoke(new TerrainChanged(area));
+        }
         return ActionResult.Ok();
     }
 }
