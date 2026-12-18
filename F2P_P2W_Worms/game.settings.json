@@ -1,0 +1,14 @@
+{
+  "Match": { "CharactersPerPlayer": 1 },
+  "Character": {
+    "Width": 18,
+    "Height": 26,
+    "MaxHealth": 100,
+    "MoveSpeed": 25,
+    "JumpHorizontalSpeed": 120,
+    "JumpVerticalSpeed": 190,
+    "MaxStepUp": 2
+  },
+  "Physics": { "Gravity": 850, "FixedTimeStep": 0.0166666667 },
+  "Spawn": { "ClearanceWidthFactor": 4.0, "ClearanceHeightFactor": 2.0 }
+}

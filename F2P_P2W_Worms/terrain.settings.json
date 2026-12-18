@@ -2,16 +2,22 @@
   "Width": 40,
   "Height": 20,
   "Seed": 20261125,
+  "PresetSelection": "Random",
+  "PresetName": "valley.txt",
   "ShowDebugLayers": false,
   "AnchorCount": 16,
   "Growth": {
-    "Iterations": 4,
+    "Iterations": 2,
     "UpperRegionHeight": 0.45,
     "UpperRegionGrowthChance": 0.5,
     "SingleNeighborChance": 0.2,
     "BottomSeedCount": 3,
     "BottomChunkWidth": 0.3,
     "BottomChunkHeight": 0.12
+  },
+  "Grass": {
+    "Thickness": 3,
+    "MaxSlopeDegrees": 70
   },
   "Contours": {
     "UpscaleFactor": 30,
