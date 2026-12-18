@@ -85,7 +85,7 @@ public sealed class GameSession
             return ActionResult.Reject(ActionError.InvalidPhase);
         state.MoveDirection = direction;
         var oldVelocity = character.Velocity;
-        character.Velocity = new(direction * settings.Character.MoveSpeed, 0);
+        character.Velocity = new(direction * settings.Character.MoveSpeed + character.ImpulseVelocityX, character.Velocity.Y);
         if (character.Velocity != oldVelocity) turns.NotifyWorldChanged();
         if (direction != 0 && character.FacingRight != (direction > 0))
         {
@@ -107,7 +107,7 @@ public sealed class GameSession
             return ActionResult.Reject(ActionError.InvalidPhase);
         state.MoveDirection = 0;
         character.JumpHorizontalVelocity = character.FacingRight ? settings.Character.JumpHorizontalSpeed : -settings.Character.JumpHorizontalSpeed;
-        character.Velocity = new(character.JumpHorizontalVelocity, -settings.Character.JumpVerticalSpeed);
+        character.Velocity = new(character.JumpHorizontalVelocity + character.ImpulseVelocityX, character.Velocity.Y - settings.Character.JumpVerticalSpeed);
         character.IsGrounded = false;
         character.FallStartY = character.Position.Y;
         character.LastStepColumn = null;
@@ -238,21 +238,75 @@ public sealed class GameSession
             var result = BallisticPhysics.Step(projectile, terrain, state.Characters, settings.Physics, elapsed);
             if (result == ProjectileStepResult.Flying) continue;
             state.Projectiles.RemoveAt(i);
-            if (result == ProjectileStepResult.Explode) Explode(projectile.Position, projectile.Weapon.ExplosionRadius!.Value);
+            if (result == ProjectileStepResult.Explode) Explode(projectile.Position, projectile.Weapon);
         }
     }
 
-    // Разрушает круг земли и сообщает взрыв независимо от наличия материала
-    private void Explode(Vector2 center, float radius)
+    // Разрушает землю, наносит радиальный урон и отбрасывает выживших
+    private void Explode(Vector2 center, WeaponDefinition weapon)
     {
         if (state.Phase == MatchPhase.Finished) return;
+        float radius = weapon.ExplosionRadius!.Value;
         TerrainRect? area = null;
         if ((double)center.X >= int.MinValue && (double)center.X <= int.MaxValue && (double)center.Y >= int.MinValue && (double)center.Y <= int.MaxValue)
             area = terrain.DestroyCircle((int)Math.Round(center.X, MidpointRounding.AwayFromZero),
                 (int)Math.Round(center.Y, MidpointRounding.AwayFromZero), (int)Math.Round(radius, MidpointRounding.AwayFromZero));
+        ApplyExplosionDamage(center, weapon);
+        ApplyExplosionImpulse(center, weapon);
         EventOccurred?.Invoke(new ExplosionOccurred(center, radius));
         turns.NotifyWorldChanged();
         if (area is { } changed) EventOccurred?.Invoke(new TerrainChanged(changed));
+    }
+
+    // Вычисляет длину смещения без переполнения промежуточного квадрата float
+    private static double Distance(Vector2 offset) => Math.Sqrt((double)offset.X * offset.X + (double)offset.Y * offset.Y);
+
+    // Наносит линейно затухающий урон по центрам хитбоксов независимо от земли
+    private void ApplyExplosionDamage(Vector2 center, WeaponDefinition weapon)
+    {
+        if (weapon.DamageRadius <= 0) return;
+        foreach (var character in state.Characters)
+        {
+            if (!character.IsAlive) continue;
+            double distance = Distance(character.Position + character.Size / 2 - center);
+            if (distance >= weapon.DamageRadius) continue;
+            double damage = weapon.Damage * (1 - distance / weapon.DamageRadius);
+            ApplyDamage(character, (int)Math.Round(damage, MidpointRounding.AwayFromZero));
+        }
+    }
+
+    // Прикладывает радиальный импульс и дополнительный подъём только к выжившим
+    private void ApplyExplosionImpulse(Vector2 center, WeaponDefinition weapon)
+    {
+        if (weapon.KnockbackRadius <= 0 || (weapon.KnockbackStrength == 0 && weapon.KnockbackLift == 0)) return;
+        foreach (var character in state.Characters)
+        {
+            if (!character.IsAlive) continue;
+            var offset = character.Position + character.Size / 2 - center;
+            double distance = Distance(offset);
+            if (distance >= weapon.KnockbackRadius) continue;
+            double factor = 1 - distance / weapon.KnockbackRadius;
+            var direction = distance == 0 ? new Vector2(0, -1) : new Vector2((float)(offset.X / distance), (float)(offset.Y / distance));
+            ApplyImpulse(character, new((float)(direction.X * (double)weapon.KnockbackStrength * factor),
+                (float)((direction.Y * (double)weapon.KnockbackStrength - weapon.KnockbackLift) * factor)));
+        }
+    }
+
+    // Добавляет внешний импульс к текущей скорости без изменения взгляда и прицела
+    internal void ApplyImpulse(Character character, Vector2 impulse)
+    {
+        if (state.Phase == MatchPhase.Finished || !character.IsAlive || impulse == Vector2.Zero ||
+            !float.IsFinite(impulse.X) || !float.IsFinite(impulse.Y)) return;
+        var velocity = character.Velocity + impulse;
+        float horizontal = character.ImpulseVelocityX + impulse.X;
+        if (!float.IsFinite(velocity.X) || !float.IsFinite(velocity.Y) || !float.IsFinite(horizontal)) return;
+        character.Velocity = velocity;
+        character.ImpulseVelocityX = horizontal;
+        character.IsGrounded = velocity.Y >= 0 && CharacterPhysics.HasSupport(terrain, character.Position, character.Size);
+        if (!character.IsGrounded)
+            character.FallStartY = Math.Min(character.FallStartY ?? character.Position.Y, character.Position.Y);
+        character.LastStepColumn = null;
+        turns.NotifyWorldChanged();
     }
 
     // Обновляет игровое состояние за указанный интервал времени
@@ -325,6 +379,7 @@ public sealed class GameSession
     {
         character.Velocity = Vector2.Zero;
         character.JumpHorizontalVelocity = 0;
+        character.ImpulseVelocityX = 0;
         character.IsGrounded = false;
         character.FallStartY = null;
         character.LastStepColumn = null;
@@ -364,7 +419,7 @@ public sealed class GameSession
     {
         if (!turns.RequestEndTurn()) return;
         if (state.ActiveCharacter is { IsGrounded: true, FallStartY: null } character && character.Velocity.Y >= 0 &&
-            CharacterPhysics.HasSupport(terrain, character.Position, character.Size)) character.Velocity = new(0, character.Velocity.Y);
+            CharacterPhysics.HasSupport(terrain, character.Position, character.Size)) character.Velocity = new(character.ImpulseVelocityX, character.Velocity.Y);
     }
 
     // Прерывает активное управление при уничтожении любой из команд
@@ -437,7 +492,7 @@ public sealed class GameSession
         // Остановка ходьбы не изменяет скорости уже начавшегося прыжка или падения
         if (previous is { IsAlive: true } && previous.Velocity.Y >= 0 &&
             CharacterPhysics.HasSupport(terrain, previous.Position, previous.Size))
-            previous.Velocity = new(0, previous.Velocity.Y);
+            previous.Velocity = new(previous.ImpulseVelocityX, previous.Velocity.Y);
         state.ActiveCharacterId = next.Id;
         state.NextCharacterIndexes[next.PlayerId] = (selectedIndex + 1) % selectedCount;
         turns.BeginTurn();

@@ -68,7 +68,7 @@ internal sealed class TurnController(GameState state, MatchSettings settings)
         foreach (var character in state.Characters)
         {
             if (!character.IsAlive) continue;
-            if (!character.IsGrounded || character.Velocity != Vector2.Zero || character.JumpHorizontalVelocity != 0 ||
+            if (!character.IsGrounded || character.Velocity != Vector2.Zero || character.JumpHorizontalVelocity != 0 || character.ImpulseVelocityX != 0 ||
                 character.FallStartY is not null || !CharacterPhysics.HasSupport(terrain, character.Position, character.Size)) return false;
             // Допуск значительно меньше пикселя и учитывает дробные вычисления координат
             if (previousPositions.TryGetValue(character.Id, out var previous) && Vector2.DistanceSquared(previous, character.Position) > .0001f * .0001f)

@@ -17,6 +17,10 @@ public sealed record WeaponDefinition
     public float? MinSpeed { get; init; }
     public float? MaxSpeed { get; init; }
     public double? ChargeDuration { get; init; }
+    public float DamageRadius { get; init; }
+    public float KnockbackRadius { get; init; }
+    public float KnockbackStrength { get; init; }
+    public float KnockbackLift { get; init; }
     public float? ExplosionRadius { get; init; }
     public int? DetonationDelaySeconds { get; init; }
     public float? BounceFactor { get; init; }
@@ -30,9 +34,11 @@ public sealed class WeaponsSettings
     [
         new() { Id = "pistol", Name = "Пистолет", FireMode = WeaponFireMode.StraightRaycast, Damage = 25, Range = 400 },
         new() { Id = "bazooka", Name = "Базука", FireMode = WeaponFireMode.ChargedBallistic, Damage = 50,
-            MinSpeed = 100, MaxSpeed = 1500, ChargeDuration = 2, ExplosionRadius = 45, DetonationDelaySeconds = 0, BounceFactor = 0 },
+            MinSpeed = 100, MaxSpeed = 1500, ChargeDuration = 2, ExplosionRadius = 45,
+            DamageRadius = 65, KnockbackRadius = 75, KnockbackStrength = 300, KnockbackLift = 180, DetonationDelaySeconds = 0, BounceFactor = 0 },
         new() { Id = "grenade", Name = "Граната", FireMode = WeaponFireMode.ChargedBallistic, Damage = 40,
-            MinSpeed = 100, MaxSpeed = 1300, ChargeDuration = 2, ExplosionRadius = 35, DetonationDelaySeconds = 5, BounceFactor = .5f }
+            MinSpeed = 100, MaxSpeed = 1300, ChargeDuration = 2, ExplosionRadius = 35,
+            DamageRadius = 55, KnockbackRadius = 65, KnockbackStrength = 250, KnockbackLift = 150, DetonationDelaySeconds = 5, BounceFactor = .5f }
     ];
 
     // Читает типизированный JSON и проверяет обязательные параметры оружия
@@ -60,6 +66,9 @@ public sealed class WeaponsSettings
                 (weapon.MaxSpeed is { } max && !float.IsFinite(max)) || (weapon.ChargeDuration is { } charge && !double.IsFinite(charge)) ||
                 (weapon.ExplosionRadius is { } radius && !float.IsFinite(radius)) || (weapon.BounceFactor is { } factor && !float.IsFinite(factor)))
                 throw new InvalidDataException($"Оружие {weapon.Id}: числовые параметры должны быть конечными.");
+            if (!Nonnegative(weapon.DamageRadius) || !Nonnegative(weapon.KnockbackRadius) ||
+                !Nonnegative(weapon.KnockbackStrength) || !Nonnegative(weapon.KnockbackLift))
+                throw new InvalidDataException($"Оружие {weapon.Id}: радиусы урона и отбрасывания и силы импульса должны быть конечными и неотрицательными.");
             if (weapon.Damage <= 0) throw new InvalidDataException($"Оружие {weapon.Id}: урон должен быть положительным.");
             if (weapon.FireMode == WeaponFireMode.StraightRaycast && (!float.IsFinite(weapon.Range) || weapon.Range <= 0))
                 throw new InvalidDataException($"Оружие {weapon.Id}: дальность должна быть конечной и положительной.");
@@ -73,6 +82,9 @@ public sealed class WeaponsSettings
         }
         return catalog;
     }
+
+    // Проверяет конечное неотрицательное значение отключаемого воздействия
+    private static bool Nonnegative(float value) => float.IsFinite(value) && value >= 0;
 
     // Проверяет обязательное конечное положительное значение
     private static bool Positive(float? value) => value is { } number && float.IsFinite(number) && number > 0;

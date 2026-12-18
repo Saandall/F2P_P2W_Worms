@@ -9,7 +9,7 @@
     "JumpVerticalSpeed": 190,
     "MaxStepUp": 2
   },
-  "Physics": { "Gravity": 850, "FixedTimeStep": 0.0166666667, "MaxProjectileLifetimeSeconds": 30 },
+  "Physics": { "Gravity": 850, "FixedTimeStep": 0.0166666667, "MaxProjectileLifetimeSeconds": 30, "GroundImpulseDeceleration": 600 },
   "Spawn": { "ClearanceWidthFactor": 4.0, "ClearanceHeightFactor": 2.0 },
   "Aiming": { "SpeedDegreesPerSecond": 60 },
   "Damage": {

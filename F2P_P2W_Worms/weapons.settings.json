@@ -16,6 +16,10 @@
       "MaxSpeed": 1500,
       "ChargeDuration": 2,
       "ExplosionRadius": 45,
+      "DamageRadius": 65,
+      "KnockbackRadius": 75,
+      "KnockbackStrength": 300,
+      "KnockbackLift": 180,
       "DetonationDelaySeconds": 0,
       "BounceFactor": 0
     },
@@ -28,6 +32,10 @@
       "MaxSpeed": 1300,
       "ChargeDuration": 2,
       "ExplosionRadius": 35,
+      "DamageRadius": 55,
+      "KnockbackRadius": 65,
+      "KnockbackStrength": 250,
+      "KnockbackLift": 150,
       "DetonationDelaySeconds": 5,
       "BounceFactor": 0.5
     }

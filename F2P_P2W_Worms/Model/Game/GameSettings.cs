@@ -31,6 +31,8 @@ public sealed class GameSettings
         if (Character.MaxStepUp is < 0 or > 64)
             throw new InvalidDataException("Character.MaxStepUp должен быть от 0 до 64.");
         Check(Physics.Gravity, 0.01, 100000, "Physics.Gravity");
+        if (!float.IsFinite(Physics.GroundImpulseDeceleration) || Physics.GroundImpulseDeceleration < .01f || Physics.GroundImpulseDeceleration > 100000)
+            throw new InvalidDataException("Physics.GroundImpulseDeceleration должен быть конечным числом от 0.01 до 100000.");
         Check(Physics.FixedTimeStep, 0.0001, 0.1, "Physics.FixedTimeStep");
         if (!double.IsFinite(Physics.MaxProjectileLifetimeSeconds) || Physics.MaxProjectileLifetimeSeconds <= 0)
             throw new InvalidDataException("Physics.MaxProjectileLifetimeSeconds должен быть конечным положительным числом.");
@@ -70,12 +72,13 @@ public sealed class CharacterSettings
     public int MaxStepUp { get; init; } = 2;
 }
 
-// Ускорение свободного падения и длительность физического шага
+// Гравитация, физический шаг, время жизни снаряда и затухание импульса на земле
 public sealed class PhysicsSettings
 {
     public float Gravity { get; init; } = 850;
     public double FixedTimeStep { get; init; } = 0.0166666667;
     public double MaxProjectileLifetimeSeconds { get; init; } = 30;
+    public float GroundImpulseDeceleration { get; init; } = 600;
 }
 
 // Свободная область над персонажем и по сторонам при размещении

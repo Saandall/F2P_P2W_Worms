@@ -11,6 +11,8 @@ internal sealed class Character
     internal Vector2 Position { get; set; }
     internal Vector2 Size { get; }
     internal Vector2 Velocity { get; set; }
+    // Горизонтальная составляющая скорости от внешних импульсов
+    internal float ImpulseVelocityX { get; set; }
     // Заданная скорость X для повторных попыток продвижения во время подъёма
     internal float JumpHorizontalVelocity { get; set; }
     internal int Health { get; set; }

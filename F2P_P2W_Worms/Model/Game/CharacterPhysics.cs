@@ -60,12 +60,15 @@ internal static class CharacterPhysics
         if (character.IsGrounded)
         {
             character.JumpHorizontalVelocity = 0;
-            character.Velocity = new(controlled ? moveDirection * settings.Character.MoveSpeed : 0, 0);
+            // Скользящая составляющая затухает до точного нуля только на опоре
+            float external = character.ImpulseVelocityX;
+            character.ImpulseVelocityX = MathF.CopySign((float)Math.Max(0, Math.Abs((double)external) - settings.Physics.GroundImpulseDeceleration * dt), external);
+            character.Velocity = new((controlled ? moveDirection * settings.Character.MoveSpeed : 0) + character.ImpulseVelocityX, 0);
         }
         else if (character.Velocity.Y < 0 && character.JumpHorizontalVelocity != 0)
         {
             // Повторная попытка использует только перемещение текущего шага подъёма
-            character.Velocity = new(character.JumpHorizontalVelocity, character.Velocity.Y);
+            character.Velocity = new(character.JumpHorizontalVelocity + character.ImpulseVelocityX, character.Velocity.Y);
         }
 
         MoveHorizontal(character, terrain, character.Velocity.X * dt,
@@ -124,6 +127,7 @@ internal static class CharacterPhysics
                 {
                     character.Position = Contact(terrain, old, target, character.Size, true);
                     character.Velocity = new(0, character.Velocity.Y);
+                    character.ImpulseVelocityX = 0;
                     TrackFall(character, terrain, onLanding);
                     return;
                 }
