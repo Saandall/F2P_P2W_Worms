@@ -5,36 +5,27 @@ namespace F2P_P2W_Worms.View;
 
 public partial class MainWindow : Window
 {
-    private readonly TerrainViewModel terrainViewModel = new();
+   private readonly GameViewModel gameViewModel = new();
 
-    // Подключает модель представления и начальную загрузку карты
-    public MainWindow()
-    {
-        InitializeComponent();
-        DataContext = terrainViewModel;
-        Loaded += OnLoaded;
-    }
+   // Подключает модель представления и начальную загрузку карты
+   public MainWindow()
+   {
+      InitializeComponent();
+      DataContext = gameViewModel;
+      Loaded += OnLoaded;
+   }
 
-    // Генерирует карту после открытия окна и сообщает об ошибках конфигурации
-    private async void OnLoaded(object sender, RoutedEventArgs e)
-    {
-        Loaded -= OnLoaded;
-        try
-        {
-            await terrainViewModel.GenerateAsync();
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(this, $"Не удалось загрузить карту из terrain.settings.json.\n{ex.Message}",
-                "Ошибка конфигурации", MessageBoxButton.OK, MessageBoxImage.Error);
-            Close();
-        }
-    }
+   // Генерирует карту после открытия окна и сообщает об ошибках конфигурации
+   private async void OnLoaded(object sender, RoutedEventArgs e)
+   {
+      Loaded -= OnLoaded;
+      await gameViewModel.StartGameAsync();
+   }
 
-    // Освобождает ресурсы модели представления при закрытии окна
-    protected override void OnClosed(EventArgs e)
-    {
-        terrainViewModel.Dispose();
-        base.OnClosed(e);
-    }
+   // Освобождает ресурсы модели представления при закрытии окна
+   protected override void OnClosed(EventArgs e)
+   {
+      gameViewModel.Dispose();
+      base.OnClosed(e);
+   }
 }

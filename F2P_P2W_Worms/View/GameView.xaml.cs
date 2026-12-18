@@ -1,0 +1,149 @@
+﻿using System;
+using System.Diagnostics;
+using System.Media;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Threading;
+using F2P_P2W_Worms.Model.Contracts;
+using F2P_P2W_Worms.View.Rendering;
+using F2P_P2W_Worms.ViewModel;
+using R3;
+
+namespace F2P_P2W_Worms.View;
+
+public partial class GameView : UserControl
+{
+   private readonly DispatcherTimer timer = new();
+   private readonly Stopwatch frameClock = new();
+   private CompositeDisposable viewDisposables = new();
+
+   private Window? hostWindow;
+   private bool leftHeld;
+   private bool rightHeld;
+
+   public GameView()
+   {
+      InitializeComponent();
+      timer.Interval = TimeSpan.FromMilliseconds(16);
+      timer.Tick += OnTimerTick;
+      Loaded += OnLoaded;
+      Unloaded += OnUnloaded;
+   }
+
+   private void OnLoaded(object sender, RoutedEventArgs e)
+   {
+      viewDisposables.Dispose();
+      viewDisposables = new CompositeDisposable();
+
+      if (DataContext is GameViewModel vm)
+      {
+         // Подписываемся на отказы модели -> звук ошибки
+         vm.ActionRejected
+            .Subscribe(_ =>
+            {
+               if (OperatingSystem.IsWindows())
+                  SystemSounds.Beep.Play();
+            })
+            .AddTo(viewDisposables);
+
+         // Подписываемся на частичное разрушение земли -> обновляем WriteableBitmap
+         vm.Events
+             .Where(ev => ev is TerrainChanged)
+             .Subscribe(ev =>
+             {
+                var tc = (TerrainChanged)ev;
+                if (vm.CurrentTerrain is not { } terrain) return;
+                var area = tc.Area;
+                byte[] patch = TerrainPixelBuffer.CreatePatch(area.X, area.Y, area.Width, area.Height, terrain.IsSolid);
+                TerrainLayer.UpdateArea(new Int32Rect(area.X, area.Y, area.Width, area.Height), patch);
+             })
+             .AddTo(viewDisposables);
+      }
+
+      hostWindow = Window.GetWindow(this);
+      if (hostWindow is not null)
+      {
+         hostWindow.PreviewKeyDown += OnWindowKeyDown;
+         hostWindow.PreviewKeyUp += OnWindowKeyUp;
+      }
+
+      frameClock.Restart();
+      timer.Start();
+   }
+
+   private void OnUnloaded(object sender, RoutedEventArgs e)
+   {
+      timer.Stop();
+      frameClock.Stop();
+      viewDisposables.Dispose();
+
+      if (hostWindow is not null)
+      {
+         hostWindow.PreviewKeyDown -= OnWindowKeyDown;
+         hostWindow.PreviewKeyUp -= OnWindowKeyUp;
+         hostWindow = null;
+      }
+   }
+
+   private void OnTimerTick(object? sender, EventArgs e)
+   {
+      double dt = frameClock.Elapsed.TotalSeconds;
+      frameClock.Restart();
+
+      if (DataContext is GameViewModel vm)
+         vm.Tick(dt);
+   }
+
+   private bool aimUpHeld;
+   private bool aimDownHeld;
+
+   private void OnWindowKeyDown(object sender, KeyEventArgs e)
+   {
+      if (DataContext is not GameViewModel vm) return;
+
+      if (e.Key == Key.A) { leftHeld = true; UpdateMoveDirection(vm); }
+      else if (e.Key == Key.D) { rightHeld = true; UpdateMoveDirection(vm); }
+      else if (e.Key == Key.W) { aimUpHeld = true; UpdateAimDirection(vm); }
+      else if (e.Key == Key.S) { aimDownHeld = true; UpdateAimDirection(vm); }
+      else if (e.Key == Key.Space)
+      {
+         if (!e.IsRepeat) vm.Jump();
+         e.Handled = true;
+      }
+      else if (e.Key == Key.LeftCtrl)
+      {
+         // !e.IsRepeat важен: чтобы Windows не вызывала AttackPressed много раз при зажатии Ctrl
+         if (!e.IsRepeat) vm.AttackPressed();
+      }
+   }
+
+   private void OnWindowKeyUp(object sender, KeyEventArgs e)
+   {
+      if (DataContext is not GameViewModel vm) return;
+
+      if (e.Key == Key.A) { leftHeld = false; UpdateMoveDirection(vm); }
+      else if (e.Key == Key.D) { rightHeld = false; UpdateMoveDirection(vm); }
+      else if (e.Key == Key.W) { aimUpHeld = false; UpdateAimDirection(vm); }
+      else if (e.Key == Key.S) { aimDownHeld = false; UpdateAimDirection(vm); }
+      else if (e.Key == Key.LeftCtrl)
+      {
+         vm.AttackReleased();
+      }
+   }
+
+   private void UpdateMoveDirection(GameViewModel vm)
+   {
+      int dir = (rightHeld ? 1 : 0) - (leftHeld ? 1 : 0);
+      vm.SetMoveDirection(dir);
+   }
+
+   private void UpdateAimDirection(GameViewModel vm)
+   {
+      // В мировых координатах верх — это минус по Y (-1), низ — плюс (+1)
+      int dir = (aimDownHeld ? 1 : 0) - (aimUpHeld ? 1 : 0);
+      vm.SetAimDirection(dir);
+   }
+
+   
+}

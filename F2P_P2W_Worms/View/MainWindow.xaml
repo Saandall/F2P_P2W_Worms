@@ -3,5 +3,5 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="clr-namespace:F2P_P2W_Worms.View"
         Title="F2P P2W Worms" WindowState="Maximized" Background="Black">
-    <views:TerrainView/>
+    <views:GameView/>
 </Window>

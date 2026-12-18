@@ -1,0 +1,359 @@
+﻿using System;
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using F2P_P2W_Worms.Model.Contracts;
+using F2P_P2W_Worms.Model.Game;
+using F2P_P2W_Worms.Model.Terrain;
+using F2P_P2W_Worms.View.Rendering;
+using R3;
+
+namespace F2P_P2W_Worms.ViewModel;
+
+public sealed class GameViewModel : IDisposable
+{
+   private readonly CompositeDisposable disposables = new();        // Живет всё время окна
+   private readonly CompositeDisposable sessionDisposables = new(); // Очищается при каждом рестарте
+   private CancellationTokenSource? loadCts;
+   private GameSession? session;
+   private bool disposed;
+
+   private int desiredAimDirection;          // -1 (вверх), 0 (стоим), 1 (вниз)
+   private float currentAimPitch;            // Угол от -90° (-PI/2) до +90° (+PI/2) относительно лица
+   private bool activeFacingRight = true;
+   private int lastSyncedCharId = -1;
+   private bool needsAimSync;
+   private const float AimSpeedRadPerSec = 1.8f; // Скорость вращения прицела (~100 градусов в сек)
+   private int desiredMoveDirection;
+   private int lastAppliedMoveDirection;
+   private bool hasActiveCharacter;
+
+   // Внутренние флаги доступности команд для R3
+   private readonly BindableReactiveProperty<bool> canStart = new(true);
+   private readonly BindableReactiveProperty<bool> canControl = new(false);
+
+   // Потоки событий (Subject) для проброса фактов и ошибок во View
+   private readonly Subject<GameEvent> eventsSubject = new();
+   private readonly Subject<ActionError> rejectedSubject = new();
+
+   public Observable<GameEvent> Events => eventsSubject;
+   public Observable<ActionError> ActionRejected => rejectedSubject;
+   public ITerrainReadOnly? CurrentTerrain => session?.Terrain;
+
+   // Свойства для привязки (Binding) в XAML
+   public BindableReactiveProperty<TerrainFrame?> Frame { get; } = new(null);
+   public BindableReactiveProperty<double> MapWidth { get; } = new(1200);
+   public BindableReactiveProperty<double> MapHeight { get; } = new(600);
+   public BindableReactiveProperty<bool> IsLoading { get; } = new(false);
+   public BindableReactiveProperty<string> ActivePlayerText { get; } = new("Нажмите «Старт»");
+   public BindableReactiveProperty<string> TurnTimerText { get; } = new("--");
+   public BindableReactiveProperty<string> SelectedWeaponText { get; } = new("Оружие: —");
+   public BindableReactiveProperty<bool> IsShotCharging { get; } = new(false);
+   public BindableReactiveProperty<float> ShotCharge01 { get; } = new(0f);
+   public BindableReactiveProperty<string> StatusMessage { get; } = new("");
+   public BindableReactiveProperty<bool> IsMatchFinished { get; } = new(false);
+   public BindableReactiveProperty<string> MatchResultText { get; } = new("");
+
+   // Коллекция червяков для ItemsControl
+   public ObservableCollection<CharacterViewModel> Characters { get; } = new();
+
+   // Реактивные команды для кнопок XAML
+   public ReactiveCommand StartOrRestartCommand { get; }
+   public ReactiveCommand SelectStraightWeaponCommand { get; }
+   public ReactiveCommand SelectBallisticWeaponCommand { get; }
+   public ReactiveCommand DebugEndTurnCommand { get; }
+
+   public GameViewModel()
+   {
+      // Привязываем команды к условиям доступности
+      StartOrRestartCommand = canStart.ToReactiveCommand(u => { _ = StartGameAsync(); });
+      SelectStraightWeaponCommand = canControl.ToReactiveCommand(_ => SelectWeapon("raycast"));
+      SelectBallisticWeaponCommand = canControl.ToReactiveCommand(_ => SelectWeapon("ballistic"));
+      DebugEndTurnCommand = canControl.ToReactiveCommand(_ => session?.DebugEndTurn());
+
+      // Складываем всё в корзину отписок
+      canStart.AddTo(disposables);
+      canControl.AddTo(disposables);
+      Frame.AddTo(disposables);
+      MapWidth.AddTo(disposables);
+      MapHeight.AddTo(disposables);
+      IsLoading.AddTo(disposables);
+      ActivePlayerText.AddTo(disposables);
+      TurnTimerText.AddTo(disposables);
+      SelectedWeaponText.AddTo(disposables);
+      IsShotCharging.AddTo(disposables);
+      ShotCharge01.AddTo(disposables);
+      StatusMessage.AddTo(disposables);
+      IsMatchFinished.AddTo(disposables);
+      MatchResultText.AddTo(disposables);
+      StartOrRestartCommand.AddTo(disposables);
+      SelectStraightWeaponCommand.AddTo(disposables);
+      SelectBallisticWeaponCommand.AddTo(disposables);
+      DebugEndTurnCommand.AddTo(disposables);
+      eventsSubject.AddTo(disposables);
+      rejectedSubject.AddTo(disposables);
+   }
+
+   // Асинхронный запуск или рестарт матча
+   public async Task StartGameAsync()
+   {
+      if (disposed) return;
+
+      // Отменяем прошлую загрузку и чистим старую сессию/подписки
+      loadCts?.Cancel();
+      loadCts?.Dispose();
+      loadCts = new CancellationTokenSource();
+      var token = loadCts.Token;
+
+      ResetSessionState();
+      IsLoading.Value = true;
+      canStart.Value = false;
+      StatusMessage.Value = "Генерация карты...";
+
+      try
+      {
+         string terrainPath = Path.Combine(AppContext.BaseDirectory, "terrain.settings.json");
+         string gamePath = Path.Combine(AppContext.BaseDirectory, "game.settings.json");
+
+         string terrainJson = await File.ReadAllTextAsync(terrainPath, token);
+         var terrainSettings = JsonSerializer.Deserialize<TerrainSettings>(terrainJson)
+             ?? throw new InvalidDataException("Конфигурация карты пуста.");
+
+         GameSettings gameSettings;
+         if (File.Exists(gamePath))
+         {
+            string gameJson = await File.ReadAllTextAsync(gamePath, token);
+            gameSettings = JsonSerializer.Deserialize<GameSettings>(gameJson)
+                ?? throw new InvalidDataException("Конфигурация игры пуста.");
+         }
+         else
+         {
+            gameSettings = new GameSettings();
+         }
+
+         // Генерация карты и буфера в фоновом потоке
+         var created = await Task.Run(() =>
+         {
+            var newSession = GameSession.Create(terrainSettings, gameSettings);
+            var timer = Stopwatch.StartNew();
+            byte[] pixels = TerrainPixelBuffer.Create(newSession.Generation, newSession.ShowDebugLayers);
+            timer.Stop();
+            var frame = new TerrainFrame(newSession.Generation, pixels, newSession.ShowDebugLayers, timer.Elapsed);
+            return (newSession, frame);
+         }, token);
+
+         if (disposed || token.IsCancellationRequested) return;
+
+         // Возвращение в UI-поток: подключаем новую сессию
+         session = created.newSession;
+         MapWidth.Value = session.Terrain.Width;
+         MapHeight.Value = session.Terrain.Height;
+         Frame.Value = created.frame;
+
+         // Подписка на события модели
+         session.EventOccurred += OnSessionEvent;
+         Disposable.Create(() => session.EventOccurred -= OnSessionEvent).AddTo(sessionDisposables);
+
+         canControl.Value = true;
+         StatusMessage.Value = "Матч начался! A/D — шаг, Пробел — прыжок, Мышь — прицел.";
+         ApplySnapshot(session.GetSnapshot());
+      }
+      catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+      catch (Exception ex)
+      {
+         StatusMessage.Value = $"Ошибка запуска: {ex.Message}";
+      }
+      finally
+      {
+         if (!disposed)
+         {
+            IsLoading.Value = false;
+            canStart.Value = true;
+         }
+      }
+   }
+
+   // Вызывается таймером из View (~60 FPS)
+   public void Tick(double deltaTimeSeconds)
+   {
+      if (session is null || disposed || IsLoading.Value) return;
+
+      // Повторяем попытку движения, если игрок держит кнопку (чтобы после приземления сразу пошел)
+      if (desiredMoveDirection != 0 || lastAppliedMoveDirection != 0)
+      {
+         var moveResult = session.TrySetMoveDirection(desiredMoveDirection);
+         if (moveResult.Success)
+         {
+            lastAppliedMoveDirection = desiredMoveDirection;
+            if (desiredMoveDirection != 0)
+            {
+               bool newFacing = desiredMoveDirection > 0;
+               if (newFacing != activeFacingRight)
+               {
+                  activeFacingRight = newFacing;
+                  needsAimSync = true; // Развернулись — нужно отзеркалить прицел!
+               }
+            }
+         }
+      }
+
+      // Плавный поворот прицела клавишами W / S или зеркалирование при развороте
+      if (hasActiveCharacter && (desiredAimDirection != 0 || needsAimSync))
+      {
+         if (desiredAimDirection != 0)
+         {
+            currentAimPitch = Math.Clamp(
+                currentAimPitch + desiredAimDirection * AimSpeedRadPerSec * (float)deltaTimeSeconds,
+                -MathF.PI / 2f,
+                MathF.PI / 2f);
+         }
+
+         // Если смотрим вправо — угол равен pitch, если влево — зеркалим через PI - pitch!
+         float worldAngle = activeFacingRight ? currentAimPitch : MathF.PI - currentAimPitch;
+         session.TrySetAim(worldAngle);
+         needsAimSync = false;
+      }
+
+      session.Update(deltaTimeSeconds);
+      ApplySnapshot(session.GetSnapshot());
+   }
+
+   // Методы ввода от View
+
+   public void SetMoveDirection(int direction) => desiredMoveDirection = Math.Clamp(direction, -1, 1);
+
+   public void SetAimDirection(int direction) => desiredAimDirection = Math.Clamp(direction, -1, 1);
+
+   public void Jump()
+   {
+      if (session is null || IsLoading.Value) return;
+      HandleActionResult(session.TryJump());
+   }
+
+   public void AttackPressed()
+   {
+      if (session is null || IsLoading.Value) return;
+      HandleActionResult(session.TryAttackPressed());
+   }
+
+   public void AttackReleased()
+   {
+      if (session is null || IsLoading.Value) return;
+      var result = session.TryAttackReleased();
+      if (!result.Success && result.Error != ActionError.InvalidPhase)
+         HandleActionResult(result);
+   }
+
+   private void SelectWeapon(string weaponId)
+   {
+      if (session is null || IsLoading.Value) return;
+      HandleActionResult(session.TrySelectWeapon(weaponId));
+   }
+
+   private void HandleActionResult(ActionResult result)
+   {
+      if (result.Success) return;
+      StatusMessage.Value = $"Действие отклонено: {result.Error}";
+      rejectedSubject.OnNext(result.Error); // View услышит и издаст звуковой сигнал
+   }
+
+   private void OnSessionEvent(GameEvent gameEvent)
+   {
+      if (gameEvent is HealthChanged hc && hc.NewHp <= 0)
+         StatusMessage.Value = $"Червяк #{hc.CharacterId} погиб!";
+      else if (gameEvent is TurnChanged tc)
+         StatusMessage.Value = $"Ход перешёл к Игроку {tc.ActivePlayerId + 1}";
+
+      eventsSubject.OnNext(gameEvent);
+   }
+
+   // Синхронизация реактивных свойств и червяков с текущим снимком модели
+   private void ApplySnapshot(GameSnapshot snapshot)
+   {
+      ActivePlayerText.Value = snapshot.ActiveCharacterId is null
+          ? "Ожидание..."
+          : $"Ход: Игрок {snapshot.ActivePlayerId + 1}";
+
+      TurnTimerText.Value = snapshot.TurnSecondsRemaining > 0
+          ? $"{Math.Ceiling(snapshot.TurnSecondsRemaining)} с"
+          : "--";
+
+      SelectedWeaponText.Value = string.IsNullOrEmpty(snapshot.SelectedWeaponId)
+          ? "Оружие: не выбрано"
+          : $"Оружие: {snapshot.SelectedWeaponId}";
+
+      IsShotCharging.Value = snapshot.IsShotCharging;
+      ShotCharge01.Value = snapshot.ShotCharge01;
+
+      IsMatchFinished.Value = snapshot.Outcome != MatchOutcome.InProgress;
+      if (snapshot.Outcome == MatchOutcome.Victory && snapshot.WinnerPlayerId is int winner)
+         MatchResultText.Value = $"Победа Игрока {winner + 1}!";
+      else if (snapshot.Outcome == MatchOutcome.Draw)
+         MatchResultText.Value = "Ничья!";
+
+      hasActiveCharacter = false;
+      foreach (var charSnap in snapshot.Characters)
+      {
+         bool isActive = charSnap.Id == snapshot.ActiveCharacterId;
+         if (isActive && charSnap.IsAlive)
+         {
+            hasActiveCharacter = true;
+            if (charSnap.Id != lastSyncedCharId)
+            {
+               // Новый червяк (старт матча или смена хода): берем его текущий угол из модели
+               lastSyncedCharId = charSnap.Id;
+               activeFacingRight = charSnap.FacingRight;
+               currentAimPitch = MathF.Asin(Math.Clamp(MathF.Sin(charSnap.AimAngleRadians), -1f, 1f));
+               needsAimSync = true;
+            }
+            else if (charSnap.FacingRight != activeFacingRight)
+            {
+               activeFacingRight = charSnap.FacingRight;
+               needsAimSync = true;
+            }
+         }
+
+         var vm = Characters.FirstOrDefault(c => c.Id == charSnap.Id);
+         if (vm is null)
+         {
+            vm = new CharacterViewModel(charSnap, isActive);
+            Characters.Add(vm);
+         }
+         else
+         {
+            vm.UpdateFrom(charSnap, isActive);
+         }
+      }
+   }
+
+   private void ResetSessionState()
+   {
+      sessionDisposables.Clear();
+      session = null;
+      canControl.Value = false;
+      desiredMoveDirection = 0;
+      lastAppliedMoveDirection = 0;
+      hasActiveCharacter = false;
+      IsMatchFinished.Value = false;
+
+      foreach (var c in Characters) c.Dispose();
+      Characters.Clear();
+      lastSyncedCharId = -1;
+      desiredAimDirection = 0;
+   }
+
+   public void Dispose()
+   {
+      if (disposed) return;
+      disposed = true;
+      loadCts?.Cancel();
+      loadCts?.Dispose();
+      ResetSessionState();
+      sessionDisposables.Dispose();
+      disposables.Dispose();
+   }
+}
