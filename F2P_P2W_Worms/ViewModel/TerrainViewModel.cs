@@ -100,7 +100,7 @@ public sealed class TerrainViewModel : IDisposable
     // Обрабатывает состояния клавиш и одиночные команды без зависимости от автоповтора
     internal bool HandleKeyForDebug(Key key, bool down, bool repeat)
     {
-        if (key is not (Key.A or Key.D or Key.Left or Key.Right or Key.Up or Key.Down or Key.LeftShift or Key.RightShift or
+        if (key is not (Key.A or Key.D or Key.Left or Key.Right or Key.Up or Key.Down or Key.W or Key.S or Key.LeftShift or Key.RightShift or
             Key.Space or Key.D1 or Key.NumPad1 or Key.D2 or Key.NumPad2 or Key.D3 or Key.NumPad3 or Key.Escape or Key.N)) return false;
         if (ignoredKeys.Contains(key))
         {
@@ -186,7 +186,8 @@ public sealed class TerrainViewModel : IDisposable
                 weaponRequested = null;
                 session.TrySelectWeapon(weapon);
             }
-            int aimDirection = (pressedKeys.Contains(Key.Up) ? 1 : 0) - (pressedKeys.Contains(Key.Down) ? 1 : 0);
+            int aimDirection = (pressedKeys.Contains(Key.Up) || pressedKeys.Contains(Key.W) ? 1 : 0)
+                - (pressedKeys.Contains(Key.Down) || pressedKeys.Contains(Key.S) ? 1 : 0);
             if (aimDirection != 0 && double.IsFinite(elapsedSeconds) && elapsedSeconds > 0 &&
                 session.GetSnapshot() is { } current && current.Characters.FirstOrDefault(c => c.Id == current.ActiveCharacterId) is { } body)
             {
