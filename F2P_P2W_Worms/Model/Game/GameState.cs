@@ -7,6 +7,8 @@ namespace F2P_P2W_Worms.Model.Game;
 internal sealed class GameState
 {
     internal MatchPhase Phase { get; set; } = MatchPhase.NotStarted;
+    internal MatchOutcome Outcome { get; set; } = MatchOutcome.InProgress;
+    internal int? WinnerPlayerId { get; set; }
     internal double TurnSecondsRemaining { get; set; }
     internal bool EndTurnRequested { get; set; }
     internal double StableDuration { get; set; }
@@ -44,9 +46,18 @@ internal sealed class GameState
         HasAttackedThisTurn,
         Array.AsReadOnly(Characters.Select(character => character.GetSnapshot()).ToArray()),
         Array.AsReadOnly(Projectiles.Select(projectile => projectile.GetSnapshot()).ToArray()),
-        MatchOutcome.InProgress,
-        null)
+        Outcome,
+        WinnerPlayerId)
     {
-        ActiveCharacterId = ActiveCharacter?.Id
+        ActiveCharacterId = ActiveCharacter?.Id,
+        Teams = Array.AsReadOnly(Enumerable.Range(0, 2).Select(GetTeamSnapshot).ToArray())
     };
+
+    // Вычисляет суммы по полному составу, включая погибших персонажей
+    private TeamSnapshot GetTeamSnapshot(int playerId)
+    {
+        var team = Characters.Where(character => character.PlayerId == playerId).ToArray();
+        return new(playerId, team.Sum(character => (long)character.Health), team.Sum(character => (long)character.MaxHealth),
+            team.Count(character => character.IsAlive), team.Length);
+    }
 }

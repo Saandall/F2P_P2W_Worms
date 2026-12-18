@@ -14,6 +14,7 @@ internal sealed class Character
     // Заданная скорость X для повторных попыток продвижения во время подъёма
     internal float JumpHorizontalVelocity { get; set; }
     internal int Health { get; set; }
+    internal int MaxHealth { get; }
     internal bool IsAlive => Health > 0;
     internal bool IsGrounded { get; set; }
     // Минимальная Y за текущее непрерывное нахождение в воздухе
@@ -31,6 +32,7 @@ internal sealed class Character
         Position = position;
         Size = size;
         Health = health;
+        MaxHealth = health;
         IsGrounded = true;
     }
 

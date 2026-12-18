@@ -66,4 +66,5 @@ public sealed record GameSnapshot(
     int? WinnerPlayerId)
 {
     public int? ActiveCharacterId { get; init; }
+    public IReadOnlyList<TeamSnapshot> Teams { get; init; } = Array.Empty<TeamSnapshot>();
 }

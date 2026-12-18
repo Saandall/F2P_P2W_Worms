@@ -21,15 +21,6 @@ internal sealed class TurnController(GameState state, MatchSettings settings)
         state.MoveDirection = 0;
     }
 
-    // Останавливает цикл пустых ходов без объявления результата матча
-    internal void StopEmptyWorld()
-    {
-        state.Phase = MatchPhase.ResolvingEffects;
-        state.TurnSecondsRemaining = 0;
-        state.EndTurnRequested = false;
-        state.MoveDirection = 0;
-    }
-
     // Сбрасывает прежнюю стабильность при новом игровом воздействии
     internal void NotifyWorldChanged()
     {

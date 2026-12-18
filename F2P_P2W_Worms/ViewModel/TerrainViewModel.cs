@@ -35,12 +35,17 @@ public sealed class TerrainViewModel : IDisposable
     public BindableReactiveProperty<TerrainFrame?> Frame { get; } = new(null);
     public BindableReactiveProperty<GameSnapshot?> Snapshot { get; } = new(null);
     public BindableReactiveProperty<IReadOnlyList<RayShotOccurred>> ShotTraces { get; } = new(Array.Empty<RayShotOccurred>());
+    public BindableReactiveProperty<bool> IsGenerating { get; } = new(false);
+    public BindableReactiveProperty<bool> IsResultVisible { get; } = new(false);
+    public BindableReactiveProperty<string> ResultText { get; } = new("");
     public ITerrainReadOnly? Terrain => disposed ? null : session?.Terrain;
 
     // Читает конфигурацию и вычисляет карту вне потока интерфейса
     public async Task GenerateAsync()
     {
-        if (disposed) return;
+        if (disposed || IsGenerating.Value) return;
+        IsGenerating.Value = true;
+        SuppressInput();
         var token = lifetime.Token;
         try
         {
@@ -54,18 +59,33 @@ public sealed class TerrainViewModel : IDisposable
                     if (session is not null) session.EventOccurred -= OnGameEvent;
                     session = created;
                     session.EventOccurred += OnGameEvent;
-                    ResetInputForDebug();
+                    SuppressInput();
                     traces.Clear();
                     ShotTraces.Value = Array.Empty<RayShotOccurred>();
                     Frame.Value = frame;
                     terrainChanged = false;
-                    Snapshot.Value = session.GetSnapshot();
-                    inputCharacterId = Snapshot.Value.ActiveCharacterId;
+                    PublishSnapshot();
+                    inputCharacterId = Snapshot.Value!.ActiveCharacterId;
                 }
             }
             finally { operations.Release(); }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally { if (!disposed) IsGenerating.Value = false; }
+    }
+
+    // Публикует состояние и текст результата из окончательного снимка модели
+    private void PublishSnapshot()
+    {
+        var snapshot = session!.GetSnapshot();
+        Snapshot.Value = snapshot;
+        ResultText.Value = snapshot.Outcome switch
+        {
+            MatchOutcome.Victory => snapshot.WinnerPlayerId == 0 ? "Победа красной команды." : "Победа синей команды.",
+            MatchOutcome.Draw => "Ничья.",
+            _ => ""
+        };
+        IsResultVisible.Value = snapshot.Phase == MatchPhase.Finished;
     }
 
     // Сохраняет направление удерживаемых клавиш для следующего физического тика
@@ -85,6 +105,12 @@ public sealed class TerrainViewModel : IDisposable
         if (ignoredKeys.Contains(key))
         {
             if (!down) ignoredKeys.Remove(key);
+            return true;
+        }
+        if (IsGenerating.Value || Snapshot.Value?.Phase == MatchPhase.Finished)
+        {
+            if (down) ignoredKeys.Add(key);
+            else ignoredKeys.Remove(key);
             return true;
         }
         bool first = down ? pressedKeys.Add(key) : pressedKeys.Remove(key);
@@ -126,9 +152,7 @@ public sealed class TerrainViewModel : IDisposable
     // Сбрасывает удерживаемые команды при потере фокуса
     internal void ResetInputForDebug()
     {
-        pressedKeys.Clear();
-        ignoredKeys.Clear();
-        ClearCommands();
+        SuppressInput();
     }
 
     // Сбрасывает числовой ввод и одиночные запросы
@@ -145,12 +169,12 @@ public sealed class TerrainViewModel : IDisposable
     // Последовательно обновляет физику и публикует снимок без пересоздания земли
     internal void UpdateForDebug(double elapsedSeconds)
     {
-        if (disposed) return;
+        if (disposed || IsGenerating.Value) return;
         UpdateTraces();
         if (!operations.Wait(0)) return;
         try
         {
-            if (session is null) return;
+            if (session is null || session.GetSnapshot().Phase == MatchPhase.Finished) return;
             if (endTurnRequested)
             {
                 endTurnRequested = false;
@@ -182,7 +206,7 @@ public sealed class TerrainViewModel : IDisposable
             }
             if (releaseRequested) { releaseRequested = false; session.TryAttackReleased(); }
             session.Update(elapsedSeconds);
-            Snapshot.Value = session.GetSnapshot();
+            PublishSnapshot();
         }
         finally { operations.Release(); }
         if (terrainChanged && !disposed && TerrainRefresh.IsCompleted)
@@ -222,14 +246,16 @@ public sealed class TerrainViewModel : IDisposable
     // Завершает разрушение и подготовку буфера до публикации отладочного кадра
     internal async Task DestroyCircleForDebugAsync(int x, int y, int radius = 30)
     {
-        if (disposed) return;
+        if (disposed || IsGenerating.Value || session?.GetSnapshot().Phase == MatchPhase.Finished) return;
+        var expected = session;
         var token = lifetime.Token;
         try
         {
             await operations.WaitAsync(token);
             try
             {
-                if (disposed || session is not { } current || Frame.Value is not { } frame) return;
+                if (disposed || IsGenerating.Value || !ReferenceEquals(expected, session) ||
+                    session is not { } current || Frame.Value is not { } frame || current.GetSnapshot().Phase == MatchPhase.Finished) return;
                 var updated = await Task.Run(() =>
                 {
                     terrainChanged = false;
@@ -255,7 +281,7 @@ public sealed class TerrainViewModel : IDisposable
     private void OnGameEvent(GameEvent gameEvent)
     {
         if (gameEvent is TerrainChanged) terrainChanged = true;
-        if (gameEvent is TurnChanged) SuppressInput();
+        if (gameEvent is TurnChanged or MatchFinished) SuppressInput();
         if (gameEvent is RayShotOccurred shot)
         {
             traces.Add((shot, Stopwatch.GetTimestamp() + (long)(Stopwatch.Frequency * .1)));
@@ -329,6 +355,9 @@ public sealed class TerrainViewModel : IDisposable
         Snapshot.Dispose();
         traces.Clear();
         ShotTraces.Dispose();
+        IsGenerating.Dispose();
+        IsResultVisible.Dispose();
+        ResultText.Dispose();
         lifetime.Dispose();
     }
 }

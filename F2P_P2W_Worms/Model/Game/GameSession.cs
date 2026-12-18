@@ -76,6 +76,7 @@ public sealed class GameSession
     // Устанавливает направление движения активного персонажа
     public ActionResult TrySetMoveDirection(int direction)
     {
+        if (state.Phase == MatchPhase.Finished) return ActionResult.Reject(ActionError.MatchNotRunning);
         if (direction is < -1 or > 1) return ActionResult.Reject(ActionError.InvalidArgument);
         var character = state.ActiveCharacter;
         if (character is null) return ActionResult.Reject(ActionError.CharacterUnavailable);
@@ -97,6 +98,7 @@ public sealed class GameSession
     // Выполняет прыжок активного персонажа
     public ActionResult TryJump()
     {
+        if (state.Phase == MatchPhase.Finished) return ActionResult.Reject(ActionError.MatchNotRunning);
         var character = state.ActiveCharacter;
         if (character is null) return ActionResult.Reject(ActionError.CharacterUnavailable);
         if (ControlError is { } busy) return ActionResult.Reject(busy);
@@ -116,6 +118,7 @@ public sealed class GameSession
     // Устанавливает угол прицела активного персонажа в радианах
     public ActionResult TrySetAim(float angleRadians)
     {
+        if (state.Phase == MatchPhase.Finished) return ActionResult.Reject(ActionError.MatchNotRunning);
         if (!float.IsFinite(angleRadians)) return ActionResult.Reject(ActionError.InvalidArgument);
         if (state.ActiveCharacter is not { } character) return ActionResult.Reject(ActionError.CharacterUnavailable);
         if (ControlError is { } busy) return ActionResult.Reject(busy);
@@ -129,6 +132,7 @@ public sealed class GameSession
     // Выбирает оружие по Id или убирает его при пустой строке
     public ActionResult TrySelectWeapon(string weaponId)
     {
+        if (state.Phase == MatchPhase.Finished) return ActionResult.Reject(ActionError.MatchNotRunning);
         if (weaponId is null || (weaponId.Length > 0 && string.IsNullOrWhiteSpace(weaponId)))
             return ActionResult.Reject(ActionError.InvalidArgument);
         if (state.ActiveCharacter is null) return ActionResult.Reject(ActionError.CharacterUnavailable);
@@ -142,11 +146,12 @@ public sealed class GameSession
 
     // Использует предмет по его идентификатору
     public ActionResult TryUseItem(int itemId) =>
-        ActionResult.Reject(itemId < 0 ? ActionError.InvalidArgument : ActionError.MatchNotRunning);
+        ActionResult.Reject(state.Phase != MatchPhase.Finished && itemId < 0 ? ActionError.InvalidArgument : ActionError.MatchNotRunning);
 
     // Выполняет один мгновенный выстрел за ход и публикует его фактический отрезок
     public ActionResult TryAttackPressed()
     {
+        if (state.Phase == MatchPhase.Finished) return ActionResult.Reject(ActionError.MatchNotRunning);
         if (state.ActiveCharacter is not { } character) return ActionResult.Reject(ActionError.CharacterUnavailable);
         if (ControlError is { } busy) return ActionResult.Reject(busy);
         if (state.IsShotCharging) return ActionResult.Reject(ActionError.ChargingInProgress);
@@ -175,6 +180,7 @@ public sealed class GameSession
     // Обрабатывает отпускание кнопки атаки
     public ActionResult TryAttackReleased()
     {
+        if (state.Phase == MatchPhase.Finished) return ActionResult.Reject(ActionError.MatchNotRunning);
         if (state.IsShotCharging) return ReleaseProjectile();
         return state.ActiveCharacter is null ? ActionResult.Reject(ActionError.CharacterUnavailable) : ActionResult.Ok();
     }
@@ -239,6 +245,7 @@ public sealed class GameSession
     // Разрушает круг земли и сообщает взрыв независимо от наличия материала
     private void Explode(Vector2 center, float radius)
     {
+        if (state.Phase == MatchPhase.Finished) return;
         TerrainRect? area = null;
         if ((double)center.X >= int.MinValue && (double)center.X <= int.MaxValue && (double)center.Y >= int.MinValue && (double)center.Y <= int.MaxValue)
             area = terrain.DestroyCircle((int)Math.Round(center.X, MidpointRounding.AwayFromZero),
@@ -251,6 +258,7 @@ public sealed class GameSession
     // Обновляет игровое состояние за указанный интервал времени
     public void Update(double deltaTimeSeconds)
     {
+        if (state.Phase == MatchPhase.Finished) return;
         if (!double.IsFinite(deltaTimeSeconds) || deltaTimeSeconds <= 0) return;
         // Ограничение большой паузы сохраняет обычный дробный остаток времени
         accumulatedTime += Math.Min(deltaTimeSeconds, MaxUpdateDuration);
@@ -259,6 +267,7 @@ public sealed class GameSession
         {
             accumulatedTime = Math.Max(0, accumulatedTime - step);
             turns.BeginStep();
+            RequestMatchResolution();
             int firstNewId = state.NextProjectileId;
             double activeTime = turns.ActiveTime(step);
             if (state.IsShotCharging)
@@ -281,7 +290,11 @@ public sealed class GameSession
             UpdateProjectiles(step, state.NextProjectileId != firstNewId ? firstNewId : null, Math.Max(0, step - activeTime));
             if (state.ActiveCharacterId is not null && state.ActiveCharacter is null) RequestEndTurn();
             // Передача выполняется один раз после физики, воздействий и проверки покоя
-            if (turns.UpdateResolution(step, terrain)) AdvanceTurn();
+            if (turns.UpdateResolution(step, terrain))
+            {
+                if (TryFinishMatch()) { accumulatedTime = 0; break; }
+                AdvanceTurn();
+            }
         }
     }
 
@@ -295,10 +308,14 @@ public sealed class GameSession
     // Уменьшает здоровье без переполнения и сообщает фактическое изменение
     private void ApplyDamage(Character character, int damage)
     {
-        if (!character.IsAlive || damage <= 0) return;
+        if (state.Phase == MatchPhase.Finished || !character.IsAlive || damage <= 0) return;
         int oldHp = character.Health;
         character.Health = damage >= oldHp ? 0 : oldHp - damage;
-        if (!character.IsAlive) KillCharacter(character);
+        if (!character.IsAlive)
+        {
+            KillCharacter(character);
+            RequestMatchResolution();
+        }
         turns.NotifyWorldChanged();
         EventOccurred?.Invoke(new HealthChanged(character.Id, oldHp, character.Health));
     }
@@ -331,6 +348,7 @@ public sealed class GameSession
     // Запрашивает окончание активного хода с ожиданием физических последствий
     public ActionResult TryEndTurn()
     {
+        if (state.Phase == MatchPhase.Finished) return ActionResult.Reject(ActionError.MatchNotRunning);
         if (state.ActiveCharacter is null) return ActionResult.Reject(ActionError.CharacterUnavailable);
         if (ControlError is { } busy) return ActionResult.Reject(busy);
         if (state.IsShotCharging) return ActionResult.Reject(ActionError.ChargingInProgress);
@@ -347,6 +365,42 @@ public sealed class GameSession
         if (!turns.RequestEndTurn()) return;
         if (state.ActiveCharacter is { IsGrounded: true, FallStartY: null } character && character.Velocity.Y >= 0 &&
             CharacterPhysics.HasSupport(terrain, character.Position, character.Size)) character.Velocity = new(0, character.Velocity.Y);
+    }
+
+    // Прерывает активное управление при уничтожении любой из команд
+    private void RequestMatchResolution()
+    {
+        if (state.Phase == MatchPhase.Finished ||
+            (state.Characters.Any(character => character.PlayerId == 0 && character.IsAlive) &&
+             state.Characters.Any(character => character.PlayerId == 1 && character.IsAlive))) return;
+        CancelCharge();
+        RequestEndTurn();
+    }
+
+    // Определяет результат после завершения всех физических последствий
+    private bool TryFinishMatch()
+    {
+        bool firstAlive = state.Characters.Any(character => character.PlayerId == 0 && character.IsAlive);
+        bool secondAlive = state.Characters.Any(character => character.PlayerId == 1 && character.IsAlive);
+        if (firstAlive && secondAlive) return false;
+        FinishMatch(firstAlive || secondAlive ? MatchOutcome.Victory : MatchOutcome.Draw,
+            firstAlive ? 0 : secondAlive ? 1 : null);
+        return true;
+    }
+
+    // Фиксирует окончательный снимок перед единственным уведомлением о результате
+    private void FinishMatch(MatchOutcome outcome, int? winnerPlayerId)
+    {
+        if (state.Phase == MatchPhase.Finished) return;
+        state.Outcome = outcome;
+        state.WinnerPlayerId = winnerPlayerId;
+        state.Phase = MatchPhase.Finished;
+        state.TurnSecondsRemaining = 0;
+        state.MoveDirection = 0;
+        CancelCharge();
+        state.EndTurnRequested = false;
+        state.ActiveCharacterId = null;
+        EventOccurred?.Invoke(new MatchFinished(outcome, winnerPlayerId));
     }
 
     // Выбирает следующую живую команду и продолжает её собственную очередь персонажей
@@ -376,7 +430,7 @@ public sealed class GameSession
         if (next is null)
         {
             state.ActiveCharacterId = null;
-            turns.StopEmptyWorld();
+            TryFinishMatch();
             return;
         }
 
@@ -393,6 +447,7 @@ public sealed class GameSession
     // Удаляет круг земли и сообщает область фактических изменений
     public ActionResult TryDestroyCircleForDebug(int centerX, int centerY, int radius = 30)
     {
+        if (state.Phase == MatchPhase.Finished) return ActionResult.Reject(ActionError.MatchNotRunning);
         if (radius < 0) return ActionResult.Reject(ActionError.InvalidArgument);
         if (terrain.DestroyCircle(centerX, centerY, radius) is { } area)
         {

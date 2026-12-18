@@ -83,6 +83,22 @@ public partial class TerrainView : UserControl
         if (DataContext is TerrainViewModel viewModel) viewModel.ResetInputForDebug();
     }
 
+    // Создаёт новую сессию и сохраняет меню результата при ошибке генерации
+    private async void OnRestart(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not TerrainViewModel viewModel) return;
+        try { await viewModel.GenerateAsync(); }
+        catch (Exception error)
+        {
+            MessageBox.Show($"Не удалось создать карту.\n{error.Message}",
+                "Ошибка генерации", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        clock.Restart();
+    }
+
+    // Закрывает игровое окно с обычным освобождением его ресурсов
+    private void OnExit(object sender, RoutedEventArgs e) => Window.GetWindow(this)?.Close();
+
     // Передаёт отладочный щелчок в мировых координатах модели представления
     private async void OnTerrainMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
