@@ -1,0 +1,35 @@
+<UserControl x:Class="F2P_P2W_Worms.View.TerrainView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:rendering="clr-namespace:F2P_P2W_Worms.View.Rendering">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BooleanVisibility"/>
+    </UserControl.Resources>
+    <Grid>
+        <rendering:TerrainDebugSurface x:Name="Surface" Frame="{Binding Frame.Value}" Snapshot="{Binding Snapshot.Value}" ShotTraces="{Binding ShotTraces.Value}"
+                                      MouseLeftButtonDown="OnTerrainMouseLeftButtonDown"/>
+        <TextBlock Text="{Binding Frame.Value.Terrain.Seed, StringFormat='Seed: {0}', FallbackValue=''}"
+                   HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8" Padding="4,2"
+                   FontSize="14" Foreground="White" Background="#80000000" IsHitTestVisible="False"/>
+        <Grid x:Name="ResultOverlay" Background="#60000000"
+              Visibility="{Binding IsResultVisible.Value, Converter={StaticResource BooleanVisibility}}">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Width="320">
+                <TextBlock Text="{Binding ResultText.Value}" Foreground="White" FontSize="22"
+                           TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,16"/>
+                <Button x:Name="RestartButton" Content="Играть снова" Click="OnRestart" Padding="12,6" Margin="0,0,0,8">
+                    <Button.Style>
+                        <Style TargetType="Button">
+                            <Setter Property="IsEnabled" Value="True"/>
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsGenerating.Value}" Value="True">
+                                    <Setter Property="IsEnabled" Value="False"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <Button x:Name="ExitButton" Content="Выход" Click="OnExit" Padding="12,6"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</UserControl>

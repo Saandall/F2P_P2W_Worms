@@ -1,0 +1,40 @@
+using System.Windows;
+using F2P_P2W_Worms.ViewModel;
+
+namespace F2P_P2W_Worms.View;
+
+public partial class MainWindow : Window
+{
+    private readonly TerrainViewModel terrainViewModel = new();
+
+    // Подключает модель представления и начальную загрузку карты
+    public MainWindow()
+    {
+        InitializeComponent();
+        DataContext = terrainViewModel;
+        Loaded += OnLoaded;
+    }
+
+    // Генерирует карту после открытия окна и сообщает об ошибках подготовки данных
+    private async void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        Loaded -= OnLoaded;
+        try
+        {
+            await terrainViewModel.GenerateAsync();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"Не удалось создать карту.\n{ex.Message}",
+                "Ошибка генерации", MessageBoxButton.OK, MessageBoxImage.Error);
+            Close();
+        }
+    }
+
+    // Освобождает ресурсы модели представления при закрытии окна
+    protected override void OnClosed(EventArgs e)
+    {
+        terrainViewModel.Dispose();
+        base.OnClosed(e);
+    }
+}

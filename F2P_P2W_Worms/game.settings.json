@@ -1,0 +1,20 @@
+{
+  "Match": { "CharactersPerPlayer": 1, "TurnDurationSeconds": 60, "SettleDurationSeconds": 0.25 },
+  "Character": {
+    "Width": 18,
+    "Height": 26,
+    "MaxHealth": 100,
+    "MoveSpeed": 25,
+    "JumpHorizontalSpeed": 120,
+    "JumpVerticalSpeed": 190,
+    "MaxStepUp": 2
+  },
+  "Physics": { "Gravity": 850, "FixedTimeStep": 0.0166666667, "MaxProjectileLifetimeSeconds": 30 },
+  "Spawn": { "ClearanceWidthFactor": 4.0, "ClearanceHeightFactor": 2.0 },
+  "Aiming": { "SpeedDegreesPerSecond": 60 },
+  "Damage": {
+    "FallDamageEnabled": true,
+    "SafeFallHeight": 60,
+    "FallDamagePerPixel": 0.1
+  }
+}
