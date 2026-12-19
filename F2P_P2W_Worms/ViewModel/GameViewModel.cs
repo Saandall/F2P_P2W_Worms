@@ -329,7 +329,7 @@ public sealed class GameViewModel : IDisposable
          }
          else
          {
-            vm.UpdateFrom(charSnap, isActive);
+            vm.UpdateFrom(charSnap, isActive, snapshot.IsShotCharging, snapshot.ShotCharge01);
          }
       }
    }

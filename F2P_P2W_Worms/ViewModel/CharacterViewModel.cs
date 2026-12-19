@@ -20,6 +20,8 @@ public sealed class CharacterViewModel : IDisposable
    public BindableReactiveProperty<double> AimAngleDegrees { get; }
    public BindableReactiveProperty<bool> FacingRight { get; }
    public BindableReactiveProperty<bool> IsActive { get; }
+   public BindableReactiveProperty<bool> IsCharging { get; }
+   public BindableReactiveProperty<float> Charge01 { get; }
 
    // Конструктор
    public CharacterViewModel(CharacterSnapshot snapshot, bool isActive)
@@ -36,6 +38,8 @@ public sealed class CharacterViewModel : IDisposable
       AimAngleDegrees = new BindableReactiveProperty<double>(RadiansToDegrees(snapshot.AimAngleRadians));
       FacingRight = new BindableReactiveProperty<bool>(snapshot.FacingRight);
       IsActive = new BindableReactiveProperty<bool>(isActive);
+      IsCharging = new BindableReactiveProperty<bool>(false);
+      Charge01 = new BindableReactiveProperty<float>(0f);
 
       // R3. Кладем все свойства в одну корзину для удобной очистки при рестарте
       X.AddTo(disposables);
@@ -47,10 +51,12 @@ public sealed class CharacterViewModel : IDisposable
       AimAngleDegrees.AddTo(disposables);
       FacingRight.AddTo(disposables);
       IsActive.AddTo(disposables);
+      IsCharging.AddTo(disposables);
+      Charge01.AddTo(disposables);
    }
 
    // Обновляет значения из очередного снимка кадра (GetSnapshot)
-   public void UpdateFrom(CharacterSnapshot snapshot, bool isActive)
+   public void UpdateFrom(CharacterSnapshot snapshot, bool isActive, bool isCharging = false, float charge01 = 0f)
    {
       X.Value = snapshot.Position.X;
       Y.Value = snapshot.Position.Y;
@@ -61,6 +67,8 @@ public sealed class CharacterViewModel : IDisposable
       AimAngleDegrees.Value = RadiansToDegrees(snapshot.AimAngleRadians);
       FacingRight.Value = snapshot.FacingRight;
       IsActive.Value = isActive;
+      IsCharging.Value = isActive && isCharging;
+      Charge01.Value = isActive ? charge01 : 0f;
    }
 
    // Model дуамет в радианах, а для WPF (XAML) нужны градусы

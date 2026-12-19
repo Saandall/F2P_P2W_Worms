@@ -58,12 +58,22 @@
 
                                 <!-- Линия прицела из центра активного червяка -->
                                 <Canvas Width="0" Height="0" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                        Visibility="{Binding IsActive.Value, Converter={StaticResource BoolToVis}}">
-                                    <Line X1="0" Y1="0" X2="34" Y2="0" Stroke="Yellow" StrokeThickness="2">
-                                        <Line.RenderTransform>
-                                            <RotateTransform Angle="{Binding AimAngleDegrees.Value}"/>
-                                        </Line.RenderTransform>
-                                    </Line>
+                                    Visibility="{Binding IsActive.Value, Converter={StaticResource BoolToVis}}">
+                                    <Canvas.RenderTransform>
+                                        <RotateTransform Angle="{Binding AimAngleDegrees.Value}"/>
+                                    </Canvas.RenderTransform>
+
+                                    <!-- Тонкая линия прицела -->
+                                    <Line X1="10" Y1="0" X2="46" Y2="0" Stroke="Yellow" StrokeThickness="2" Opacity="0.85"/>
+
+                                    <!-- Шкала заряда вдоль прицела -->
+                                    <ProgressBar Canvas.Left="12" Canvas.Top="-4"
+                                        Width="46" Height="8"
+                                        Minimum="0" Maximum="1"
+                                        Value="{Binding Charge01.Value, Mode=OneWay}"
+                                        Background="#AA000000" Foreground="OrangeRed"
+                                        BorderBrush="White" BorderThickness="1"
+                                        Visibility="{Binding IsCharging.Value, Converter={StaticResource BoolToVis}}"/>
                                 </Canvas>
                             </Grid>
                         </DataTemplate>
@@ -92,15 +102,7 @@
             </DockPanel>
         </Border>
 
-        <!-- Шкала заряда баллистики (внизу по центру) -->
-        <Border VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,20"
-                Background="#CC11141A" Padding="12,8" CornerRadius="6"
-                Visibility="{Binding IsShotCharging.Value, Converter={StaticResource BoolToVis}}">
-            <StackPanel>
-                <TextBlock Text="Сила выстрела" Foreground="White" HorizontalAlignment="Center" Margin="0,0,0,4"/>
-                <ProgressBar Minimum="0" Maximum="1" Value="{Binding ShotCharge01.Value}" Width="240" Height="16" Foreground="OrangeRed"/>
-            </StackPanel>
-        </Border>
+
 
         <!-- СЛОЙ 3: оверлей загрузки (пока работает Task.Run) -->
         <Grid Background="#AA000000" Visibility="{Binding IsLoading.Value, Converter={StaticResource BoolToVis}}">
