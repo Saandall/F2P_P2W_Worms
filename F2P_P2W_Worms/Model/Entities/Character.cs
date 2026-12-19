@@ -11,11 +11,16 @@ internal sealed class Character
     internal Vector2 Position { get; set; }
     internal Vector2 Size { get; }
     internal Vector2 Velocity { get; set; }
+    // Горизонтальная составляющая скорости от внешних импульсов
+    internal float ImpulseVelocityX { get; set; }
     // Заданная скорость X для повторных попыток продвижения во время подъёма
     internal float JumpHorizontalVelocity { get; set; }
     internal int Health { get; set; }
+    internal int MaxHealth { get; }
     internal bool IsAlive => Health > 0;
     internal bool IsGrounded { get; set; }
+    // Минимальная Y за текущее непрерывное нахождение в воздухе
+    internal float? FallStartY { get; set; }
     internal bool FacingRight { get; set; } = true;
     internal float AimAngleRadians { get; set; }
     internal int? LastStepColumn { get; set; }
@@ -29,6 +34,7 @@ internal sealed class Character
         Position = position;
         Size = size;
         Health = health;
+        MaxHealth = health;
         IsGrounded = true;
     }
 
