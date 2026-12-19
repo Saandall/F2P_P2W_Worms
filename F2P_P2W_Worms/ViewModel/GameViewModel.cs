@@ -27,7 +27,7 @@ public sealed class GameViewModel : IDisposable
    private bool activeFacingRight = true;
    private int lastSyncedCharId = -1;
    private bool needsAimSync;
-   private const float AimSpeedRadPerSec = 1.8f; // Скорость вращения прицела (~100 градусов в сек)
+   private float aimSpeedRadPerSec = MathF.PI / 3f; // Скорость вращения прицела (~100 градусов в сек)
    private int desiredMoveDirection;
    private int lastAppliedMoveDirection;
    private bool hasActiveCharacter;
@@ -67,13 +67,19 @@ public sealed class GameViewModel : IDisposable
    public ReactiveCommand SelectBallisticWeaponCommand { get; }
    public ReactiveCommand DebugEndTurnCommand { get; }
 
+   public ReactiveCommand SelectGrenadeWeaponCommand { get; }
+
    public GameViewModel()
    {
       // Привязываем команды к условиям доступности
       StartOrRestartCommand = canStart.ToReactiveCommand(u => { _ = StartGameAsync(); });
-      SelectStraightWeaponCommand = canControl.ToReactiveCommand(_ => SelectWeapon("raycast"));
-      SelectBallisticWeaponCommand = canControl.ToReactiveCommand(_ => SelectWeapon("ballistic"));
-      DebugEndTurnCommand = canControl.ToReactiveCommand(_ => session?.DebugEndTurn());
+      SelectStraightWeaponCommand = canControl.ToReactiveCommand(_ => SelectWeapon("pistol"));
+      SelectBallisticWeaponCommand = canControl.ToReactiveCommand(_ => SelectWeapon("bazooka"));
+      SelectGrenadeWeaponCommand = canControl.ToReactiveCommand(_ => SelectWeapon("grenade"));
+      DebugEndTurnCommand = canControl.ToReactiveCommand(_ =>
+      {
+         if (session is not null) HandleActionResult(session.TryEndTurn());
+      });
 
       // Складываем всё в корзину отписок
       canStart.AddTo(disposables);
@@ -93,6 +99,7 @@ public sealed class GameViewModel : IDisposable
       StartOrRestartCommand.AddTo(disposables);
       SelectStraightWeaponCommand.AddTo(disposables);
       SelectBallisticWeaponCommand.AddTo(disposables);
+      SelectGrenadeWeaponCommand.AddTo(disposables);
       DebugEndTurnCommand.AddTo(disposables);
       eventsSubject.AddTo(disposables);
       rejectedSubject.AddTo(disposables);
@@ -150,6 +157,7 @@ public sealed class GameViewModel : IDisposable
 
          // Возвращение в UI-поток: подключаем новую сессию
          session = created.newSession;
+         aimSpeedRadPerSec = (float)(gameSettings.Aiming.SpeedDegreesPerSecond * Math.PI / 180.0);
          MapWidth.Value = session.Terrain.Width;
          MapHeight.Value = session.Terrain.Height;
          Frame.Value = created.frame;
@@ -159,7 +167,7 @@ public sealed class GameViewModel : IDisposable
          Disposable.Create(() => session.EventOccurred -= OnSessionEvent).AddTo(sessionDisposables);
 
          canControl.Value = true;
-         StatusMessage.Value = "Матч начался! A/D — шаг, Пробел — прыжок, Мышь — прицел.";
+         StatusMessage.Value = "Идёт матч. A/D — шаг, Пробел — прыжок, W/S — прицел, LCTRL - выстрел.";
          ApplySnapshot(session.GetSnapshot());
       }
       catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -191,12 +199,8 @@ public sealed class GameViewModel : IDisposable
             lastAppliedMoveDirection = desiredMoveDirection;
             if (desiredMoveDirection != 0)
             {
-               bool newFacing = desiredMoveDirection > 0;
-               if (newFacing != activeFacingRight)
-               {
-                  activeFacingRight = newFacing;
-                  needsAimSync = true; // Развернулись — нужно отзеркалить прицел!
-               }
+               activeFacingRight = desiredMoveDirection > 0;
+               needsAimSync = true; // Развернулись — нужно отзеркалить прицел!
             }
          }
       }
@@ -207,7 +211,7 @@ public sealed class GameViewModel : IDisposable
          if (desiredAimDirection != 0)
          {
             currentAimPitch = Math.Clamp(
-                currentAimPitch + desiredAimDirection * AimSpeedRadPerSec * (float)deltaTimeSeconds,
+                currentAimPitch + desiredAimDirection * aimSpeedRadPerSec * (float)deltaTimeSeconds,
                 -MathF.PI / 2f,
                 MathF.PI / 2f);
          }

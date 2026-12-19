@@ -85,6 +85,7 @@
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                     <Button Content="Пистолет" Command="{Binding SelectStraightWeaponCommand}" Focusable="False" Padding="10,4" Margin="0,0,6,0"/>
                     <Button Content="Базука" Command="{Binding SelectBallisticWeaponCommand}" Focusable="False" Padding="10,4" Margin="0,0,6,0"/>
+                    <Button Content="Граната" Command="{Binding SelectGrenadeWeaponCommand}" Focusable="False" Padding="10,4" Margin="0,0,6,0"/>
                     <Button Content="Сменить ход (Debug)" Command="{Binding DebugEndTurnCommand}" Focusable="False" Padding="10,4" Margin="0,0,12,0"/>
                     <Button Content="Рестарт" Command="{Binding StartOrRestartCommand}" Focusable="False" Padding="12,4" FontWeight="Bold"/>
                 </StackPanel>
