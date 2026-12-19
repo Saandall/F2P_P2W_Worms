@@ -79,6 +79,65 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
+
+                <!-- Снаряды (Базука и Граната) поверх карты -->
+                <ItemsControl ItemsSource="{Binding Projectiles}" IsHitTestVisible="False">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <Canvas/>
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemContainerStyle>
+                        <Style TargetType="ContentPresenter">
+                            <Setter Property="Canvas.Left" Value="{Binding X.Value}"/>
+                            <Setter Property="Canvas.Top" Value="{Binding Y.Value}"/>
+                        </Style>
+                    </ItemsControl.ItemContainerStyle>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <!-- Нулевой Canvas ставит (0,0) точно в точечный центр снаряда из модели -->
+                            <Canvas Width="0" Height="0">
+                                <!-- Ракета базуки (поворачивается по вектору полёта) -->
+                                <Border Canvas.Left="-7" Canvas.Top="-3" Width="14" Height="6"
+                        CornerRadius="2,3,3,2" Background="OrangeRed" BorderBrush="White" BorderThickness="1">
+                                    <Border.RenderTransform>
+                                        <RotateTransform Angle="{Binding AngleDegrees.Value}" CenterX="7" CenterY="3"/>
+                                    </Border.RenderTransform>
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding WeaponId}" Value="grenade">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+                                </Border>
+
+                                <!-- Граната (круг) -->
+                                <Ellipse Canvas.Left="-5" Canvas.Top="-5" Width="10" Height="10"
+                         Fill="#4ADE80" Stroke="#14532D" StrokeThickness="1.5">
+                                    <Ellipse.Style>
+                                        <Style TargetType="Ellipse">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding WeaponId}" Value="grenade">
+                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Ellipse.Style>
+                                </Ellipse>
+
+                                <!-- Таймер до взрыва над гранатой -->
+                                <TextBlock Canvas.Left="-10" Canvas.Top="-24" Width="20" TextAlignment="Center"
+                           Text="{Binding FuseText.Value}" Foreground="Yellow" FontSize="12" FontWeight="Bold"
+                           Visibility="{Binding HasFuse.Value, Converter={StaticResource BoolToVis}}"/>
+                            </Canvas>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
             </Grid>
         </Viewbox>
 

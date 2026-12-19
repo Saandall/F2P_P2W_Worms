@@ -60,6 +60,8 @@ public sealed class GameViewModel : IDisposable
 
    // Коллекция червяков для ItemsControl
    public ObservableCollection<CharacterViewModel> Characters { get; } = new();
+   // Коллекция снарядов
+   public ObservableCollection<ProjectileViewModel> Projectiles { get; } = new();
 
    // Реактивные команды для кнопок XAML
    public ReactiveCommand StartOrRestartCommand { get; }
@@ -332,6 +334,26 @@ public sealed class GameViewModel : IDisposable
             vm.UpdateFrom(charSnap, isActive, snapshot.IsShotCharging, snapshot.ShotCharge01);
          }
       }
+      // Удаляем снаряды, которых больше нет в снимке (взорвались или улетели за карту)
+      for (int i = Projectiles.Count - 1; i >= 0; i--)
+      {
+         var existing = Projectiles[i];
+         if (!snapshot.Projectiles.Any(p => p.Id == existing.Id))
+         {
+            existing.Dispose();
+            Projectiles.RemoveAt(i);
+         }
+      }
+
+      // Обновляем существующие и добавляем новые снаряды
+      foreach (var projSnap in snapshot.Projectiles)
+      {
+         var vm = Projectiles.FirstOrDefault(p => p.Id == projSnap.Id);
+         if (vm is null)
+            Projectiles.Add(new ProjectileViewModel(projSnap));
+         else
+            vm.UpdateFrom(projSnap);
+      }
    }
 
    private void ResetSessionState()
@@ -346,6 +368,8 @@ public sealed class GameViewModel : IDisposable
 
       foreach (var c in Characters) c.Dispose();
       Characters.Clear();
+      foreach (var p in Projectiles) p.Dispose();
+      Projectiles.Clear();
       lastSyncedCharId = -1;
       desiredAimDirection = 0;
    }
