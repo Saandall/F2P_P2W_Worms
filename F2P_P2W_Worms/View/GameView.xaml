@@ -138,6 +138,9 @@
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
+                
+                <!-- Слой эффектов (вспышки взрывов и трассеры) -->
+                <Canvas x:Name="EffectsCanvas" IsHitTestVisible="False"/>
             </Grid>
         </Viewbox>
 

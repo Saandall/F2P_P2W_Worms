@@ -5,9 +5,14 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Threading;
+using System.Collections.Generic;
+using System.Windows.Media;
+using System.Windows.Shapes;
+
 using F2P_P2W_Worms.Model.Contracts;
 using F2P_P2W_Worms.View.Rendering;
 using F2P_P2W_Worms.ViewModel;
+
 using R3;
 
 namespace F2P_P2W_Worms.View;
@@ -18,6 +23,9 @@ public partial class GameView : UserControl
    private readonly Stopwatch frameClock = new();
    private CompositeDisposable viewDisposables = new();
 
+   // Список эффектов
+   private readonly List<ActiveEffect> activeEffects = new();
+   
    private Window? hostWindow;
    private bool leftHeld;
    private bool rightHeld;
@@ -59,6 +67,24 @@ public partial class GameView : UserControl
                 TerrainLayer.UpdateArea(new Int32Rect(area.X, area.Y, area.Width, area.Height), patch);
              })
              .AddTo(viewDisposables);
+
+         // Трассер прямого выстрела (пистолет)
+         vm.Events
+             .Where(ev => ev is RayShotOccurred)
+             .Subscribe(ev => SpawnTracer((RayShotOccurred)ev))
+             .AddTo(viewDisposables);
+
+         // Вспышка взрыва (базука / граната)
+         vm.Events
+             .Where(ev => ev is ExplosionOccurred)
+             .Subscribe(ev => SpawnExplosion((ExplosionOccurred)ev))
+             .AddTo(viewDisposables);
+
+         // Удаление старых эффектов при рестарте
+         vm.IsLoading
+             .Where(loading => loading)
+             .Subscribe(_ => ClearEffects())
+             .AddTo(viewDisposables);
       }
 
       hostWindow = Window.GetWindow(this);
@@ -76,6 +102,7 @@ public partial class GameView : UserControl
    {
       timer.Stop();
       frameClock.Stop();
+      ClearEffects();
       viewDisposables.Dispose();
 
       if (hostWindow is not null)
@@ -93,6 +120,7 @@ public partial class GameView : UserControl
 
       if (DataContext is GameViewModel vm)
          vm.Tick(dt);
+      UpdateEffects(dt);
    }
 
    private bool aimUpHeld;
@@ -145,5 +173,112 @@ public partial class GameView : UserControl
       vm.SetAimDirection(dir);
    }
 
-   
+   // Создать трассер выстрела для векторной стрельбы
+   private void SpawnTracer(RayShotOccurred shot)
+   {
+      var line = new Line
+      {
+         X1 = shot.Origin.X,
+         Y1 = shot.Origin.Y,
+         X2 = shot.End.X,
+         Y2 = shot.End.Y,
+         Stroke = Brushes.LightYellow,
+         StrokeThickness = 2.5,
+         StrokeStartLineCap = PenLineCap.Round,
+         StrokeEndLineCap = PenLineCap.Round
+      };
+
+      EffectsCanvas.Children.Add(line);
+      activeEffects.Add(new ActiveEffect(line, duration: 0.22));
+   }
+
+   // Создать круг взрыва
+   private void SpawnExplosion(ExplosionOccurred explosion)
+   {
+      var brush = new RadialGradientBrush
+      {
+         GradientStops =
+        {
+            new GradientStop(Colors.White, 0.0),
+            new GradientStop(Colors.Yellow, 0.35),
+            new GradientStop(Colors.OrangeRed, 0.85),
+            new GradientStop(Color.FromArgb(0, 255, 69, 0), 1.0)
+        }
+      };
+
+      var circle = new Ellipse
+      {
+         Fill = brush,
+         Stroke = new SolidColorBrush(Color.FromArgb(180, 255, 220, 120)),
+         StrokeThickness = 1.5
+      };
+
+      var fx = new ActiveEffect(circle, duration: 0.35, explosion.Center.X, explosion.Center.Y, explosion.Radius);
+      ApplyEffectVisual(fx, progress: 0);
+
+      EffectsCanvas.Children.Add(circle);
+      activeEffects.Add(fx);
+   }
+
+   // Обновляет состояние эффектов
+   // Например убирает те, у которых вышло время
+   // или продолжает "анимацию" тех, что ещё не закончились
+   private void UpdateEffects(double dt)
+   {
+      for (int i = activeEffects.Count - 1; i >= 0; i--)
+      {
+         var fx = activeEffects[i];
+         fx.Age += dt;
+
+         if (fx.Age >= fx.Duration)
+         {
+            EffectsCanvas.Children.Remove(fx.Element);
+            activeEffects.RemoveAt(i);
+            continue;
+         }
+
+         double progress = fx.Age / fx.Duration; // от 0.0 до 1.0
+         ApplyEffectVisual(fx, progress);
+      }
+   }
+
+   // Визуальный эффект для взрыва
+   private static void ApplyEffectVisual(ActiveEffect fx, double progress)
+   {
+      // Квадратичное затухание: вначале вспышка держится ярко, потом быстро тает
+      fx.Element.Opacity = 1.0 - progress * progress;
+
+      if (fx.BaseRadius > 0)
+      {
+         // Расширяем круг от 0.55 до 1.15 радиуса воронки
+         double currentRadius = fx.BaseRadius * (0.55 + 0.60 * progress);
+         double diameter = currentRadius * 2;
+         fx.Element.Width = diameter;
+         fx.Element.Height = diameter;
+         Canvas.SetLeft(fx.Element, fx.CenterX - currentRadius);
+         Canvas.SetTop(fx.Element, fx.CenterY - currentRadius);
+      }
+   }
+
+   private void ClearEffects()
+   {
+      foreach (var fx in activeEffects)
+         EffectsCanvas.Children.Remove(fx.Element);
+      activeEffects.Clear();
+   }
+
+   private sealed class ActiveEffect(
+       FrameworkElement element,
+       double duration,
+       double centerX = 0,
+       double centerY = 0,
+       double baseRadius = 0)
+   {
+      public FrameworkElement Element { get; } = element;
+      public double Duration { get; } = duration;
+      public double CenterX { get; } = centerX;
+      public double CenterY { get; } = centerY;
+      public double BaseRadius { get; } = baseRadius;
+      public double Age { get; set; }
+   }
 }
