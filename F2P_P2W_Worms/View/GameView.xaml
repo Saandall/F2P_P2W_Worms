@@ -164,6 +164,66 @@
             </DockPanel>
         </Border>
 
+        <!-- Общее здоровье команд -->
+        <Border VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,14"
+        Background="#CC11141A" Padding="12,8" CornerRadius="6"
+        IsHitTestVisible="False">
+            <ItemsControl ItemsSource="{Binding Teams}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Grid Margin="0,3">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="82"/>
+                                <ColumnDefinition Width="180"/>
+                                <ColumnDefinition Width="110"/>
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Название команды (золотое у той, чей сейчас ход) -->
+                            <TextBlock Grid.Column="0" Text="{Binding TeamName}"
+                               FontSize="13" FontWeight="Bold" VerticalAlignment="Center">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="LightGray"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsActive.Value}" Value="True">
+                                                <Setter Property="Foreground" Value="Gold"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+
+                            <!-- Полоска суммарного HP -->
+                            <ProgressBar Grid.Column="1" Height="14"
+                                 Minimum="0"
+                                 Maximum="{Binding MaxHealth.Value, Mode=OneWay}"
+                                 Value="{Binding TotalHealth.Value, Mode=OneWay}"
+                                 Background="#66FFFFFF" BorderThickness="1">
+                                <ProgressBar.Style>
+                                    <Style TargetType="ProgressBar">
+                                        <Setter Property="Foreground" Value="#3B82F6"/>
+                                        <Setter Property="BorderBrush" Value="#55FFFFFF"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding PlayerId}" Value="1">
+                                                <Setter Property="Foreground" Value="#EF4444"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsActive.Value}" Value="True">
+                                                <Setter Property="BorderBrush" Value="Gold"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ProgressBar.Style>
+                            </ProgressBar>
+
+                            <!-- Суммарное HP и число живых червей -->
+                            <TextBlock Grid.Column="2" Text="{Binding HealthText.Value}"
+                               Foreground="White" FontSize="12" Margin="10,0,0,0"
+                               VerticalAlignment="Center"/>
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </Border>
 
 
         <!-- СЛОЙ 3: оверлей загрузки (пока работает Task.Run) -->

@@ -63,6 +63,9 @@ public sealed class GameViewModel : IDisposable
    // Коллекция снарядов
    public ObservableCollection<ProjectileViewModel> Projectiles { get; } = new();
 
+   // Коллекция команд
+   public ObservableCollection<TeamViewModel> Teams { get; } = new();
+
    // Реактивные команды для кнопок XAML
    public ReactiveCommand StartOrRestartCommand { get; }
    public ReactiveCommand SelectStraightWeaponCommand { get; }
@@ -354,6 +357,19 @@ public sealed class GameViewModel : IDisposable
          else
             vm.UpdateFrom(projSnap);
       }
+
+      // Синхронизируем общие полоски здоровья команд
+      foreach (var teamSnap in snapshot.Teams)
+      {
+         bool isTeamActive = teamSnap.PlayerId == snapshot.ActivePlayerId
+                             && snapshot.Phase != MatchPhase.Finished;
+
+         var vm = Teams.FirstOrDefault(t => t.PlayerId == teamSnap.PlayerId);
+         if (vm is null)
+            Teams.Add(new TeamViewModel(teamSnap, isTeamActive));
+         else
+            vm.UpdateFrom(teamSnap, isTeamActive);
+      }
    }
 
    private void ResetSessionState()
@@ -370,6 +386,8 @@ public sealed class GameViewModel : IDisposable
       Characters.Clear();
       foreach (var p in Projectiles) p.Dispose();
       Projectiles.Clear();
+      foreach (var t in Teams) t.Dispose();
+      Teams.Clear();
       lastSyncedCharId = -1;
       desiredAimDirection = 0;
    }
