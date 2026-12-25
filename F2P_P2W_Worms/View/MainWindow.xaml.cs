@@ -1,3 +1,10 @@
+/// <summary>
+/// Главное окно приложения (внешняя рамка для GameView).
+/// Создаёт GameViewModel, кладёт его в DataContext (его наследуют GameView, TerrainView и TerrainDebugSurface),
+/// запускает StartGameAsync() после показа окна и вызывает Dispose() при закрытии.
+/// </summary>
+
+
 using System.Windows;
 using F2P_P2W_Worms.ViewModel;
 

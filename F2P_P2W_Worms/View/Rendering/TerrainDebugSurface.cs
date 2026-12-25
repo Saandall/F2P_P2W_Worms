@@ -1,3 +1,11 @@
+/// <summary>
+/// Главный WPF-элемент отрисовки карты (используется внутри TerrainView).
+/// Принимает готовый BGRA-буфер из TerrainFrame в живой WriteableBitmap, применяет частичные
+/// обновления (UpdateArea / WritePixels), рисует карту с чётким масштабированием NearestNeighbor
+/// и опциональную отладочную сетку/граф. Цвета пикселей сам не вычисляет (это делает TerrainPixelBuffer).
+/// </summary>
+
+
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Media;

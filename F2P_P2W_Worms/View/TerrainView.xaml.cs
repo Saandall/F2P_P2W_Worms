@@ -1,3 +1,6 @@
+/// <summary>
+/// Имеет данные для понимания как выглядит карта. Нужен для частичного обновления изменённых областей
+/// </summary>
 using System.Windows;
 using System.Windows.Controls;
 

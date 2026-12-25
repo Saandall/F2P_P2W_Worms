@@ -15,10 +15,13 @@ dotnet run --project F2P_P2W_Worms/F2P_P2W_Worms.csproj
 
 В Visual Studio открывается F2P_P2W_Worms.sln. При сборке и публикации копируются три JSON-конфигурации и файлы Model/Terrain/Presets.
 
-Приложение открывает просмотрщик ландшафта из View и ViewModel. Он вызывает TerrainGenerator.Generate(int, ...),
-публикует Frame через R3 и показывает карту без персонажей и игровых команд. Игровая Model доступна через GameSession.
-Просмотрщик читает Seed как обязательный int, поэтому terrain.settings.json содержит 20261125.
-TerrainSettings.Seed в Model имеет тип int? и поддерживает null; случайная генерация доступна при создании GameSession из типизированных настроек.
+Приложение запускает игровой экран `GameView` с `GameViewModel` (MVVM + R3).
+При открытии окна `GameViewModel.StartGameAsync()` асинхронно читает `terrain.settings.json` и `game.settings.json`,
+создаёт `GameSession` и готовит пиксельный буфер карты в `Task.Run(...)`.
+На текущий момент каталог оружия (`pistol`, `bazooka`, `grenade`) берётся по умолчанию из `GameSession.Create(...)` —
+чтение `weapons.settings.json` во `ViewModel` ещё не подключено.
+Прежний отладочный просмотрщик (`TerrainViewModel`) сохранён в проекте, но не является стартовой точкой входа.
+TerrainSettings.Seed в Model имеет тип `int?` и поддерживает `null`; в текущем `terrain.settings.json` указан фиксированный seed `20261125`.
 
 ## Архитектура и файлы
 
@@ -35,9 +38,17 @@ F2P_P2W_Worms/
       Presets/
     Weapons/
   ViewModel/
+    | GameViewModel.cs | Координатор матча на R3: асинхронный запуск/рестарт (`Task.Run` + `CancellationTokenSource`), цикл `Tick(dt)`, проброс ввода и прицеливания (`W/S`), ретрансляция `GameEvent` и `ActionError`, синхронизация снимков и очистка подписок (`CompositeDisposable`) |
+    | CharacterViewModel.cs | Реактивная обёртка над `CharacterSnapshot` (координаты, размер, HP, угол в градусах, активность, заряд вдоль прицела) |
+    | ProjectileViewModel.cs | Реактивная обёртка над `ProjectileSnapshot` (позиция, угол по вектору скорости, тип оружия, отсчёт гранаты) |
+    | TeamViewModel.cs | Реактивная обёртка над `TeamSnapshot` (суммарное HP, живые/всего, активность команды) |
+    | TerrainViewModel.cs | Прежний просмотрщик карты без игровых сущностей (сохранён в проекте, текущая точка входа использует `GameViewModel`) |
   View/
     Rendering/
-  App.xaml
+	   | TerrainPixelBuffer.cs, TerrainDebugSurface.cs | BGRA-буфер (`Parallel.For`), `CreatePatch` для частичных обновлений с контуром, живой `WriteableBitmap` (`UpdateArea` / `WritePixels`), `NearestNeighbor` и опциональные отладочные слои |	
+    | GameView.xaml, GameView.xaml.cs | Игровой экран: `Viewbox` 1200×600, слои карты/сущностей/эффектов (`ItemsControl` + `Canvas`), верхний HUD и нижняя панель команд, оверлеи загрузки и финала, `PreviewKeyDown/Up`, `DispatcherTimer` (~60 FPS), трассеры, вспышки взрывов и `SystemSounds.Beep` при отказах |
+    | TerrainView.xaml, TerrainView.xaml.cs | Обёртка над `TerrainDebugSurface` с пробросом частичного обновления `UpdateArea` |
+  | App.xaml, View/MainWindow.xaml.cs | Запуск окна, передача `GameViewModel` в `DataContext`, старт `StartGameAsync()` на `Loaded` и `Dispose()` на `OnClosed` |
   game.settings.json
   terrain.settings.json
   weapons.settings.json
@@ -228,17 +239,41 @@ Match.TurnDurationSeconds по умолчанию равен 60 s и долже�
 Заготовки hills.txt, plateau.txt и valley.txt в Model/Terrain/Presets задают воздух символом 0 и землю символом 1, строки соответствуют Y. Генератор проверяет все файлы до выбора.
 Настройки читаются при создании каждой сессии. Фактический Seed, параметры и ошибки дописываются в `%LOCALAPPDATA%/F2P_P2W_Worms/Logs/terrain.log`, исходные JSON не перезаписываются.
 
+
+## Управление и интерфейс (View)
+
+| Действие | Управление | Команда Model |
+| --- | --- | --- |
+| Шаг влево / вправо | `A` / `D` | `TrySetMoveDirection(-1 / 0 / 1)` |
+| Прыжок | `Space` | `TryJump()` |
+| Прицел вверх / вниз | `W` / `S` (ограничен `-90°..+90°` перед персонажем) | `TrySetAim(angleRadians)` |
+| Выстрел / заряд | `LeftCtrl` (нажатие для `pistol`; удержание и отпускание для `bazooka`/`grenade`) | `TryAttackPressed()` / `TryAttackReleased()` |
+| Выбор оружия | Кнопки верхнего HUD: `Пистолет`, `Базука`, `Граната` | `TrySelectWeapon("pistol" / "bazooka" / "grenade")` |
+| Передать ход | Кнопка `Сменить ход (Debug)` | `TryEndTurn()` |
+| Новый матч / рестарт | Кнопка `Рестарт` (или `Играть снова` на экране финала) | `GameViewModel.StartGameAsync()` |
+
+Реализованное отображение (WPF без спрайтов):
+- Персонажи отрисовываются прямоугольниками по хитбоксу (синие — Команда 1, красные — Команда 2, золотая рамка — активный), с HP над головой.
+- Линия прицела и шкала заряда (`ProgressBar`) вращаются вместе вокруг центра активного персонажа (`RotateTransform`).
+- Снаряды: ракета базуки поворачивается по вектору скорости; граната отображается кругом с обратным отсчётом `DetonationSecondsRemaining`.
+- Эффекты на `EffectsCanvas` (поверх земли, персонажей и снарядов): затухающая линия трассера (`RayShotOccurred`) и расширяющийся радиально-градиентный круг взрыва (`ExplosionOccurred`), время жизни рассчитывается по `dt`.
+- Нижняя панель команд отображает суммарное HP и число живых персонажей (`TeamSnapshot`), подсвечивая активную команду.
+- Отклонённые действия (`ActionResult.Success == false`) выводятся в `StatusMessage` и сопровождаются `SystemSounds.Beep` (на `InvalidPhase` от `TryAttackReleased` сигнал не воспроизводится).
+
+
 ## Последовательность вычислений и отображения
 
-Существующий просмотрщик читает настройки асинхронно, запускает TerrainGenerator в Task.Run и готовит TerrainPixelBuffer.
-Parallel.For заполняет независимые строки массива BGRA. Готовый Frame публикуется через R3, BitmapSource создаётся в UI-потоке.
+1. `MainWindow` задаёт `DataContext = gameViewModel` и в `Loaded` вызывает `gameViewModel.StartGameAsync()`.
+2. `GameViewModel` отменяет прошлую загрузку (`CancellationTokenSource`), очищает `sessionDisposables` и списки сущностей, показывает оверлей загрузки (`IsLoading = true`) и асинхронно читает `terrain.settings.json` и `game.settings.json`.
+3. В `Task.Run(...)` создаётся `GameSession.Create(terrainSettings, gameSettings)` и формируется начальный BGRA-буфер через `TerrainPixelBuffer.Create(...)` (`Parallel.For` по независимым строкам).
+4. После возврата в UI-поток обновляются `MapWidth`, `MapHeight` и `Frame.Value` (`R3.BindableReactiveProperty`), где `TerrainDebugSurface` создаёт живой `WriteableBitmap`. `GameViewModel` подписывается на `session.EventOccurred` (с авто-отпиской через `Disposable.Create` в `sessionDisposables`).
+5. `GameView` запускает `DispatcherTimer` (~16 мс) с замером реального `dt` через `Stopwatch`, вызывает `vm.Tick(dt)` и `UpdateEffects(dt)`.
+6. В `vm.Tick(dt)` передаются направление движения и угол прицела, выполняется `session.Update(dt)` (фиксированные шаги, максимум `0.25` с за вызов) и вызывается `ApplySnapshot(session.GetSnapshot())`, обновляющий HUD, `Characters`, `Projectiles` и `Teams`.
+7. События `GameEvent` ретранслируются через `R3.Subject<GameEvent>` в `GameView`:
+   - `TerrainChanged` вызывает `TerrainPixelBuffer.CreatePatch(...)` и точечный `WriteableBitmap.WritePixels(...)` (`UpdateArea`);
+   - `RayShotOccurred` и `ExplosionOccurred` добавляют временные визуальные эффекты в `EffectsCanvas`.
+8. При перезапуске матча `IsLoading` очищает старые эффекты, а `ResetSessionState()` освобождает `sessionDisposables` и прежние `*ViewModel`. При закрытии окна `MainWindow.OnClosed` вызывает `gameViewModel.Dispose()`.
 
-Потребитель игрового API создаёт GameSession вне UI-потока, подписывается на события и получает первый снимок.
-Далее он последовательно передаёт команды и Update с измеренным интервалом, затем публикует новый GetSnapshot.
-Update обрабатывает активное время и заряд, физику персонажей, снаряды, взрывы, HP и импульсы, после чего проверяет покой и результат.
-Один внешний Update принимает не более .25 секунды, сохраняя дробный остаток фиксированного шага.
-Положение персонажей и снарядов обновляется отдельными снимками, без пересоздания пикселей земли.
-TerrainChanged позволяет подготовить новый буфер изменённой маски. Пока буфер читает карту, команды изменения этой же сессии не выполняются.
-BFS, физика, повреждения и игровые правила последовательны; параллельность применяется к независимым строкам изображения.
+BFS, физика, повреждения и игровые правила последовательны; параллельность применяется к независимым строкам изображения при старте, а фоновый поток — к генерации карты и подготовке буфера.
 
-Камера, инвентарь, боеприпасы, инструменты и удаление мелких изолированных фрагментов земли не реализованы.
+Пока не реализовано: чтение `weapons.settings.json` во `ViewModel`, отрисовка исходной травы/толстого контура в `CreatePatch` через `ITerrainAppearanceReadOnly.IsGrass`, камера со скроллингом/зумом, инвентарь, боеприпасы, инструменты, звуковые `.wav`-эффекты, спрайты и удаление мелких изолированных фрагментов земли.

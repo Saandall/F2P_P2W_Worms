@@ -1,4 +1,11 @@
-﻿using System;
+﻿/// <summary>
+/// Главный координатор интерфейса матча (слой ViewModel).
+/// Связь: GameView (ввод, Binding, подписки R3) <--> GameViewModel <--> GameSession (Model).
+/// Асинхронно запускает/перезапускает матч, крутит Tick(dt), переводит GameSnapshot в реактивные
+/// свойства и списки, ретранслирует GameEvent и отказы ActionError. Физику не считает, WPF не использует.
+/// </summary>
+
+using System;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
@@ -27,7 +34,7 @@ public sealed class GameViewModel : IDisposable
    private bool activeFacingRight = true;
    private int lastSyncedCharId = -1;
    private bool needsAimSync;
-   private float aimSpeedRadPerSec = MathF.PI / 3f; // Скорость вращения прицела (~100 градусов в сек)
+   private float aimSpeedRadPerSec = MathF.PI / 3f; // Скорость вращения прицела (~60 градусов в сек)
    private int desiredMoveDirection;
    private int lastAppliedMoveDirection;
    private bool hasActiveCharacter;
@@ -52,8 +59,6 @@ public sealed class GameViewModel : IDisposable
    public BindableReactiveProperty<string> ActivePlayerText { get; } = new("Нажмите «Старт»");
    public BindableReactiveProperty<string> TurnTimerText { get; } = new("--");
    public BindableReactiveProperty<string> SelectedWeaponText { get; } = new("Оружие: —");
-   public BindableReactiveProperty<bool> IsShotCharging { get; } = new(false);
-   public BindableReactiveProperty<float> ShotCharge01 { get; } = new(0f);
    public BindableReactiveProperty<string> StatusMessage { get; } = new("");
    public BindableReactiveProperty<bool> IsMatchFinished { get; } = new(false);
    public BindableReactiveProperty<string> MatchResultText { get; } = new("");
@@ -71,7 +76,6 @@ public sealed class GameViewModel : IDisposable
    public ReactiveCommand SelectStraightWeaponCommand { get; }
    public ReactiveCommand SelectBallisticWeaponCommand { get; }
    public ReactiveCommand DebugEndTurnCommand { get; }
-
    public ReactiveCommand SelectGrenadeWeaponCommand { get; }
 
    public GameViewModel()
@@ -96,8 +100,6 @@ public sealed class GameViewModel : IDisposable
       ActivePlayerText.AddTo(disposables);
       TurnTimerText.AddTo(disposables);
       SelectedWeaponText.AddTo(disposables);
-      IsShotCharging.AddTo(disposables);
-      ShotCharge01.AddTo(disposables);
       StatusMessage.AddTo(disposables);
       IsMatchFinished.AddTo(disposables);
       MatchResultText.AddTo(disposables);
@@ -115,7 +117,7 @@ public sealed class GameViewModel : IDisposable
    {
       if (disposed) return;
 
-      // Отменяем прошлую загрузку и чистим старую сессию/подписки
+      // Отмена прошлой загрузки и чистка старой сессии/подписки
       loadCts?.Cancel();
       loadCts?.Dispose();
       loadCts = new CancellationTokenSource();
@@ -151,9 +153,11 @@ public sealed class GameViewModel : IDisposable
          var created = await Task.Run(() =>
          {
             var newSession = GameSession.Create(terrainSettings, gameSettings);
-            var timer = Stopwatch.StartNew();
+            var timer = Stopwatch.StartNew(); // Таймер для Output в VS
+            // TerrainPixelBuffer.Create возвращает массив байтов
             byte[] pixels = TerrainPixelBuffer.Create(newSession.Generation, newSession.ShowDebugLayers);
             timer.Stop();
+            // Свойство frame нужен только для отправки 4 вещей, чтобы отправить их в TerrainDebugSurface через одно свойство, а не 4 отдельных
             var frame = new TerrainFrame(newSession.Generation, pixels, newSession.ShowDebugLayers, timer.Elapsed);
             return (newSession, frame);
          }, token);
@@ -167,7 +171,7 @@ public sealed class GameViewModel : IDisposable
          MapHeight.Value = session.Terrain.Height;
          Frame.Value = created.frame;
 
-         // Подписка на события модели
+         // Инициализация данных для новой сессии и подписка на события, которые могут изменится в будущем
          session.EventOccurred += OnSessionEvent;
          Disposable.Create(() => session.EventOccurred -= OnSessionEvent).AddTo(sessionDisposables);
 
@@ -198,14 +202,19 @@ public sealed class GameViewModel : IDisposable
       // Повторяем попытку движения, если игрок держит кнопку (чтобы после приземления сразу пошел)
       if (desiredMoveDirection != 0 || lastAppliedMoveDirection != 0)
       {
+         // TrySetMoveDirection - Отправка в Model нажатой кнопки направления движения
          var moveResult = session.TrySetMoveDirection(desiredMoveDirection);
          if (moveResult.Success)
          {
             lastAppliedMoveDirection = desiredMoveDirection;
             if (desiredMoveDirection != 0)
             {
-               activeFacingRight = desiredMoveDirection > 0;
-               needsAimSync = true; // Развернулись — нужно отзеркалить прицел!
+               bool newFacing = desiredMoveDirection > 0;
+               if (newFacing != activeFacingRight)
+               {
+                  activeFacingRight = newFacing;
+                  needsAimSync = true; // Сработает в кадр разворота
+               }
             }
          }
       }
@@ -223,11 +232,14 @@ public sealed class GameViewModel : IDisposable
 
          // Если смотрим вправо — угол равен pitch, если влево — зеркалим через PI - pitch!
          float worldAngle = activeFacingRight ? currentAimPitch : MathF.PI - currentAimPitch;
+         // Также отправляет в Model угол, если нажаты кнопки прицеливания или повернулись в другую сторону
          session.TrySetAim(worldAngle);
          needsAimSync = false;
       }
 
+      // Запрос обновления всей логики сессии для кадра у Model
       session.Update(deltaTimeSeconds);
+      // Принимает из Model снапшот мира и раскладывает по всем реактивным свойствам
       ApplySnapshot(session.GetSnapshot());
    }
 
@@ -237,6 +249,8 @@ public sealed class GameViewModel : IDisposable
 
    public void SetAimDirection(int direction) => desiredAimDirection = Math.Clamp(direction, -1, 1);
 
+   // Здесь функциям передаётся результат действия от Model. Если действие возможно то ничего, а если действие невозможно,
+   // то будет проигран звук ошибки и написано сообщение, почему отказано.
    public void Jump()
    {
       if (session is null || IsLoading.Value) return;
@@ -280,7 +294,7 @@ public sealed class GameViewModel : IDisposable
       eventsSubject.OnNext(gameEvent);
    }
 
-   // Синхронизация реактивных свойств и червяков с текущим снимком модели
+   // Синхронизация реактивных свойств и червяков с текущим снимком модели для обновления отображения
    private void ApplySnapshot(GameSnapshot snapshot)
    {
       ActivePlayerText.Value = snapshot.ActiveCharacterId is null
@@ -294,9 +308,6 @@ public sealed class GameViewModel : IDisposable
       SelectedWeaponText.Value = string.IsNullOrEmpty(snapshot.SelectedWeaponId)
           ? "Оружие: не выбрано"
           : $"Оружие: {snapshot.SelectedWeaponId}";
-
-      IsShotCharging.Value = snapshot.IsShotCharging;
-      ShotCharge01.Value = snapshot.ShotCharge01;
 
       IsMatchFinished.Value = snapshot.Outcome != MatchOutcome.InProgress;
       if (snapshot.Outcome == MatchOutcome.Victory && snapshot.WinnerPlayerId is int winner)
@@ -372,6 +383,8 @@ public sealed class GameViewModel : IDisposable
       }
    }
 
+   // Очистка реактивной корзины текущей сессии (sessionDisposables) от выделенных переменных.
+   // Главная корзина живёт до закрытия окна
    private void ResetSessionState()
    {
       sessionDisposables.Clear();

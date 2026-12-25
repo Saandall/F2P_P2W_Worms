@@ -1,4 +1,9 @@
-﻿using System;
+﻿/// <summary>
+/// Реактивная обёртка (R3) над TeamSnapshot для нижней панели общего здоровья команд.
+/// Хранит суммарное и максимальное HP в double (для ProgressBar), подпись живых/всего и флаг активности хода.
+/// </summary>
+
+using System;
 using F2P_P2W_Worms.Model.Contracts;
 using R3;
 

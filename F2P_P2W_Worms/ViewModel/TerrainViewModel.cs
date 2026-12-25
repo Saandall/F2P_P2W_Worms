@@ -1,3 +1,8 @@
+/// <summary>
+/// Обёртка (UserControl) над TerrainDebugSurface для встраивания карты в GameView.xaml.
+/// Данных карты не хранит; пробрасывает точечное обновление области (UpdateArea) к поверхности.
+/// </summary>
+
 using System.IO;
 using System.Diagnostics;
 using System.Text.Json;

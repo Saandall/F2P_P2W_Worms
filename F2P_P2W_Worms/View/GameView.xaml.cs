@@ -1,4 +1,13 @@
-﻿using System;
+﻿/// <summary>
+/// Кодовая обвязка игрового экрана (слой View).
+/// Крутит таймер (~60 FPS), передаёт нажатия клавиш окна (PreviewKeyDown/Up) в GameViewModel
+/// и подписывается через R3 на события из GameViewModel: частичное обновление карты,
+/// временные эффекты (трассеры и взрывы на EffectsCanvas) и звуковой сигнал при отказах.
+/// Игровые данные не хранит и физику не считает.
+/// </summary>
+
+
+using System;
 using System.Diagnostics;
 using System.Media;
 using System.Windows;
@@ -20,7 +29,7 @@ namespace F2P_P2W_Worms.View;
 public partial class GameView : UserControl
 {
    private readonly DispatcherTimer timer = new();
-   private readonly Stopwatch frameClock = new();
+   private readonly Stopwatch frameClock = new(); // для замера реального времени между кадрами
    private CompositeDisposable viewDisposables = new();
 
    // Список эффектов
@@ -30,6 +39,7 @@ public partial class GameView : UserControl
    private bool leftHeld;
    private bool rightHeld;
 
+   // Конструктор
    public GameView()
    {
       InitializeComponent();
@@ -41,21 +51,22 @@ public partial class GameView : UserControl
 
    private void OnLoaded(object sender, RoutedEventArgs e)
    {
+      // viewDisposables - корзина для R3 во View
       viewDisposables.Dispose();
       viewDisposables = new CompositeDisposable();
 
       if (DataContext is GameViewModel vm)
       {
-         // Подписываемся на отказы модели -> звук ошибки
+         // Подписка на отказы модели -> звук ошибки
          vm.ActionRejected
             .Subscribe(_ =>
             {
-               if (OperatingSystem.IsWindows())
+               if (OperatingSystem.IsWindows()) // Без проверки будет предупреждение CA1416
                   SystemSounds.Beep.Play();
             })
             .AddTo(viewDisposables);
 
-         // Подписываемся на частичное разрушение земли -> обновляем WriteableBitmap
+         // Подписка на частичное разрушение земли -> обновляем WriteableBitmap
          vm.Events
              .Where(ev => ev is TerrainChanged)
              .Subscribe(ev =>
@@ -126,11 +137,12 @@ public partial class GameView : UserControl
    private bool aimUpHeld;
    private bool aimDownHeld;
 
+   // Обработка нажатий с клавиатуры
    private void OnWindowKeyDown(object sender, KeyEventArgs e)
    {
       if (DataContext is not GameViewModel vm) return;
 
-      if (e.Key == Key.A) { leftHeld = true; UpdateMoveDirection(vm); }
+      if      (e.Key == Key.A) { leftHeld = true; UpdateMoveDirection(vm); }
       else if (e.Key == Key.D) { rightHeld = true; UpdateMoveDirection(vm); }
       else if (e.Key == Key.W) { aimUpHeld = true; UpdateAimDirection(vm); }
       else if (e.Key == Key.S) { aimDownHeld = true; UpdateAimDirection(vm); }
@@ -173,6 +185,7 @@ public partial class GameView : UserControl
       vm.SetAimDirection(dir);
    }
 
+   // "Визуальные" функции
    // Создать трассер выстрела для векторной стрельбы
    private void SpawnTracer(RayShotOccurred shot)
    {

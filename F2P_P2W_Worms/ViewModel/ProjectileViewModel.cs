@@ -1,4 +1,10 @@
-﻿using System;
+﻿/// <summary>
+/// Реактивная обёртка (R3) над ProjectileSnapshot для привязки "физичных" снарядов в GameView.xaml.
+/// Вычисляет угол поворота снаряда по вектору скорости и форматирует обратный отсчёт гранаты. 
+/// </summary>
+
+
+using System;
 using System.Numerics;
 using F2P_P2W_Worms.Model.Contracts;
 using R3;

@@ -1,4 +1,9 @@
-﻿using F2P_P2W_Worms.Model.Contracts;
+﻿/// <summary>
+/// Реактивная обёртка (R3) над CharacterSnapshot для привязки одного персонажа в GameView.xaml.
+/// Переводит угол прицела из радиан в градусы и передаёт состояние заряда только активному персонажу.
+/// </summary>
+
+using F2P_P2W_Worms.Model.Contracts;
 using R3;
 
 namespace F2P_P2W_Worms.ViewModel;
